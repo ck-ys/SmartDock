@@ -5083,7 +5083,7 @@ CREATE TABLE public.assistant_run_issue (
     detail character varying(512),
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_assistant_run_issue PRIMARY KEY (id),
-    CONSTRAINT ck_asst_issue_code CHECK (code::text = ANY (ARRAY['empty','rate','quota','timeout','auth','other']::text[]))
+    CONSTRAINT ck_asst_issue_code CHECK (code::text = ANY (ARRAY['empty','rate','quota','quota_daily','timeout','auth','other']::text[]))
 );
 
 CREATE INDEX idx_asst_issue_conv ON public.assistant_run_issue USING btree (tenant_id, user_id, conversation_id);
@@ -6078,9 +6078,11 @@ CREATE TABLE public.kb_call_log (
     duration_ms integer DEFAULT 0 NOT NULL,
     status character varying(32) NOT NULL,
     error_type character varying(64),
+    trigger_type character varying(16),
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT kb_call_log_pk PRIMARY KEY (id),
-    CONSTRAINT ck_kb_call_log_status CHECK (status IN ('OK', 'EMPTY', 'DEGRADED', 'BLOCKED', 'ERROR'))
+    CONSTRAINT ck_kb_call_log_status CHECK (status IN ('OK', 'EMPTY', 'DEGRADED', 'BLOCKED', 'ERROR')),
+    CONSTRAINT ck_kb_call_log_trigger_type CHECK (trigger_type IS NULL OR trigger_type IN ('SYSTEM', 'TOOL'))
 );
 
 CREATE INDEX idx_kb_call_log_tenant_time
@@ -6143,6 +6145,7 @@ COMMENT ON COLUMN public.kb_call_log.hit_count IS '命中片段数';
 COMMENT ON COLUMN public.kb_call_log.duration_ms IS '调用耗时毫秒';
 COMMENT ON COLUMN public.kb_call_log.status IS '调用结果：OK|EMPTY|DEGRADED|BLOCKED|ERROR';
 COMMENT ON COLUMN public.kb_call_log.error_type IS '错误类型（如 UNAUTHORIZED|TIMEOUT|RATE_LIMITED|SERVER_ERROR|SSRF_REJECTED|CIRCUIT_OPEN；成功为空）';
+COMMENT ON COLUMN public.kb_call_log.trigger_type IS '触发方式：SYSTEM=系统先查，TOOL=模型自查；历史数据 NULL';
 COMMENT ON COLUMN public.kb_call_log.create_time IS '调用时间（只追加，不更新）';
 
 COMMENT ON COLUMN public.assistant_subagent_def.kb_binding IS '专家知识来源绑定（jsonb；NULL=无知识来源；形状 {connectionId,kbIds,topK,scoreThreshold,failurePolicy,enabled}；不含地址/密钥）';

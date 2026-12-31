@@ -8,9 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 「这一轮为什么没回答」判因/脱敏纯函数单测（2026-11-11 拍板 Q2-2/Q4-2）。
  *
- * <p>钉两件事：①六类判据不串门——429 带 "quota exceeded" 字样必须落 rate（是限流
- * 不是余额尽），鉴权词优先于超时词；②脱敏四连——URL/密钥/Bearer/长串一个不漏，
- * 200 字截断，null 安全。判错会让用户去充钱或换钥匙，比不说更糟。</p>
+ * <p>钉两件事：①判类不串门——429 带 "quota exceeded" 字样必须落 rate（是限流
+ * 不是余额尽），当天免费额度用完单独落 quota_daily，鉴权词优先于超时词；②脱敏四连
+ * ——URL/密钥/Bearer/长串一个不漏，200 字截断，null 安全。判错会让用户去充钱或换钥匙，比不说更糟。</p>
  */
 @Tag("dev")
 @Tag("local")
@@ -31,6 +31,18 @@ class AssistantRunIssuesTest {
             .isEqualTo("rate");
         assertThat(AssistantRunIssues.classify(null, "Rate Limit reached")).isEqualTo("rate");
         assertThat(AssistantRunIssues.classify(null, "当前使用人数较多，请稍后再试")).isEqualTo("rate");
+    }
+
+    @Test
+    void classifyDailyFreeQuotaBeforeRate() {
+        // 2026-12-31 Q4：当天免费额度用完与普通 429 分开；结构化码原样透传，旧码语义不变
+        assertThat(AssistantRunIssues.classify("429", "You have exceeded your free-models-per-day limit"))
+            .isEqualTo("quota_daily");
+        assertThat(AssistantRunIssues.classify(null, "今日免费额度已用完")).isEqualTo("quota_daily");
+        assertThat(AssistantRunIssues.classify("quota_daily", "whatever")).isEqualTo("quota_daily");
+        // 普通 429 / 普通 quota 不误伤（旧行为兼容）
+        assertThat(AssistantRunIssues.classify("429", "Too Many Requests")).isEqualTo("rate");
+        assertThat(AssistantRunIssues.classify(null, "quota exceeded")).isEqualTo("quota");
     }
 
     @Test

@@ -2,11 +2,14 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdock.assistant.domain.bo.KbCallLogQueryBo;
 import com.smartdock.assistant.domain.bo.KbConnectionBo;
 import com.smartdock.assistant.domain.vo.KbCallLogPageVo;
 import com.smartdock.assistant.domain.vo.KbCallLogSummaryVo;
 import com.smartdock.assistant.domain.vo.KbConnectionVo;
+import com.smartdock.assistant.domain.vo.KbDocumentListVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.domain.vo.KbKnowledgeBaseVo;
 import com.smartdock.assistant.domain.vo.KbProviderVo;
@@ -30,6 +33,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -159,8 +163,9 @@ class AssistantKnowledgeControllerTest {
             .thenReturn(List.of(new KbKnowledgeBaseVo("kb-1", "制度库", 1)));
         when(providerRegistry.listProviders()).thenReturn(List.of());
         KbDocumentVo docVo = new KbDocumentVo(1L, 100L, "kb-1", "doc-1", "a.pdf", "application/pdf",
-            10L, "PARSING", null, null, null);
-        when(documentService.list(TENANT, USER, "kb-1")).thenReturn(List.of(docVo));
+            10L, "PARSING", null, null, null, "LOCAL", false);
+        when(documentService.list(TENANT, USER, "kb-1"))
+            .thenReturn(new KbDocumentListVo(List.of(docVo), false, null));
         MockMultipartFile file = new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[] {1});
         when(documentService.upload(TENANT, USER, "kb-1", file)).thenReturn(docVo);
         when(documentService.retry(TENANT, USER, 5L)).thenReturn(docVo);
@@ -170,7 +175,10 @@ class AssistantKnowledgeControllerTest {
         assertThat(controller.saveConnection(bo).getData().configured()).isFalse();
         assertThat(controller.testConnection(bo).getData().status()).isEqualTo(KbTestResultVo.CONNECTED);
         assertThat(controller.knowledgeBases().getData()).hasSize(1);
-        assertThat(controller.documents("kb-1").getData()).hasSize(1);
+        KbDocumentListVo documents = controller.documents("kb-1").getData();
+        assertThat(documents.items()).hasSize(1);
+        assertThat(documents.externalUnavailable()).isFalse();
+        assertThat(documents.externalMessage()).isNull();
         assertThat(controller.upload(file, "kb-1").getData().id()).isEqualTo(1L);
         assertThat(controller.retry(5L).getData().id()).isEqualTo(1L);
         R<Void> deleted = controller.delete(5L);
@@ -229,6 +237,46 @@ class AssistantKnowledgeControllerTest {
         when(scopeResolver.resolve()).thenReturn(new ActiveScopeResolver.Context(
             ActiveScopeResolver.Scope.TENANT, TENANT, USER, false, true));
         assertThat(controller.connection().getData().workspaceRef()).isEqualTo("ws-secret");
+    }
+
+    @Test
+    void documentsResponseSerializesListVoWithOriginAndReadOnlyContract() throws Exception {
+        KbDocumentVo local = new KbDocumentVo(1L, 100L, "kb-1", "ext-1", "a.pdf", "application/pdf",
+            10L, "READY", null, null, null, "LOCAL", false);
+        KbDocumentVo external = new KbDocumentVo(null, 100L, "kb-1", "ext-2", "b.pdf", null,
+            null, "PARSING", null, null, null, "EXTERNAL", true);
+        when(documentService.list(TENANT, USER, "kb-1"))
+            .thenReturn(new KbDocumentListVo(List.of(local, external), true, "知识库服务暂不可用"));
+
+        R<KbDocumentListVo> resp = controller.documents("kb-1");
+
+        assertThat(resp.getCode()).isEqualTo(R.SUCCESS);
+        KbDocumentListVo data = resp.getData();
+        assertThat(data.items()).hasSize(2);
+        assertThat(data.externalUnavailable()).isTrue();
+        assertThat(data.externalMessage()).isEqualTo("知识库服务暂不可用");
+        assertThat(data.items().get(0).origin()).isEqualTo("LOCAL");
+        assertThat(data.items().get(0).readOnly()).isFalse();
+        assertThat(data.items().get(1).origin()).isEqualTo("EXTERNAL");
+        assertThat(data.items().get(1).readOnly()).isTrue();
+
+        JsonNode json = new ObjectMapper().valueToTree(data);
+        assertThat(json.has("items")).isTrue();
+        assertThat(json.get("items").isArray()).isTrue();
+        assertThat(json.get("externalUnavailable").asBoolean()).isTrue();
+        assertThat(json.get("externalMessage").asText()).isEqualTo("知识库服务暂不可用");
+        JsonNode first = json.get("items").get(0);
+        List<String> fieldNames = new ArrayList<>();
+        first.fieldNames().forEachRemaining(fieldNames::add);
+        assertThat(fieldNames).containsExactlyInAnyOrder(
+            "id", "connectionId", "kbId", "externalDocId", "fileName", "mimeType", "sizeBytes",
+            "uploadStatus", "errorMessage", "createTime", "updateTime", "origin", "readOnly");
+        assertThat(first.get("origin").asText()).isEqualTo("LOCAL");
+        assertThat(first.get("readOnly").asBoolean()).isFalse();
+        JsonNode second = json.get("items").get(1);
+        assertThat(second.get("id").isNull()).isTrue();
+        assertThat(second.get("origin").asText()).isEqualTo("EXTERNAL");
+        assertThat(second.get("readOnly").asBoolean()).isTrue();
     }
 
 }

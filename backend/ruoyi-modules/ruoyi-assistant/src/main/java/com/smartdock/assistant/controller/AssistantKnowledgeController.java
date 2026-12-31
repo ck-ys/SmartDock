@@ -6,6 +6,7 @@ import com.smartdock.assistant.domain.bo.KbCallLogQueryBo;
 import com.smartdock.assistant.domain.bo.KbConnectionBo;
 import com.smartdock.assistant.domain.vo.KbCallLogPageVo;
 import com.smartdock.assistant.domain.vo.KbConnectionVo;
+import com.smartdock.assistant.domain.vo.KbDocumentListVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.domain.vo.KbKnowledgeBaseVo;
 import com.smartdock.assistant.domain.vo.KbProviderVo;
@@ -101,10 +102,10 @@ public class AssistantKnowledgeController extends BaseController {
         return R.ok(connectionService.listKnowledgeBases(ctx.tenantId(), ctx.userId()));
     }
 
-    /** 文档台账列表（可选按知识库过滤） */
+    /** 文档列表（本地台账与知识库服务文档同源合并；可选按知识库过滤） */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/documents")
-    public R<List<KbDocumentVo>> documents(@RequestParam(required = false) String kbId) {
+    public R<KbDocumentListVo> documents(@RequestParam(required = false) String kbId) {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         return R.ok(documentService.list(ctx.tenantId(), ctx.userId(), kbId));
     }

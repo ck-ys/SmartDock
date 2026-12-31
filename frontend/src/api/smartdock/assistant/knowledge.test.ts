@@ -31,6 +31,7 @@ import {
   unwrapKbCallLogPage,
   unwrapKbConnection,
   unwrapKbDocument,
+  unwrapKbDocumentList,
   unwrapKbDocuments,
   unwrapKbKnowledgeBases,
   unwrapKbProviders,
@@ -88,7 +89,9 @@ const DOCUMENT_VO = {
   uploadStatus: 'PARSING',
   errorMessage: null,
   createTime: '2026-12-23 14:00:00',
-  updateTime: '2026-12-23 14:00:00'
+  updateTime: '2026-12-23 14:00:00',
+  origin: 'LOCAL',
+  readOnly: false
 };
 
 describe('知识库类型解包（GET /providers）', () => {
@@ -356,8 +359,10 @@ describe('知识库列表 / 文档列表 / 上传 / 重试 / 删除', () => {
     expect(unwrapKbKnowledgeBases(R(null))).toEqual([]);
   });
 
-  it('listKbDocuments 带 / 不带 kbId 的请求参数；文档字段解包兼容蛇形别名', async () => {
-    requestMock.mockResolvedValueOnce(R([DOCUMENT_VO]) as never);
+  it('listKbDocuments 带 / 不带 kbId 的请求参数；新响应解出 items；文档字段解包兼容蛇形别名', async () => {
+    requestMock.mockResolvedValueOnce(
+      R({ items: [DOCUMENT_VO], externalUnavailable: false, externalMessage: null }) as never
+    );
     const list = await listKbDocuments('kb-1');
     expect(requestMock).toHaveBeenLastCalledWith({
       url: '/assistant/knowledge/documents',
@@ -365,12 +370,13 @@ describe('知识库列表 / 文档列表 / 上传 / 重试 / 删除', () => {
       params: { kbId: 'kb-1' },
       custom: { silent: true }
     });
-    expect(list[0]).toEqual(DOCUMENT_VO);
+    expect(list).toEqual({ items: [DOCUMENT_VO], externalUnavailable: false, externalMessage: null });
 
     requestMock.mockResolvedValueOnce(R([DOCUMENT_VO]) as never);
-    await listKbDocuments();
+    const legacy = await listKbDocuments();
     const cfg = requestMock.mock.calls.at(-1)![0] as unknown as Record<string, unknown>;
     expect(cfg.params).toBeUndefined();
+    expect(legacy).toEqual({ items: [DOCUMENT_VO], externalUnavailable: false, externalMessage: null });
 
     const alias = unwrapKbDocuments(
       R([
@@ -390,7 +396,9 @@ describe('知识库列表 / 文档列表 / 上传 / 重试 / 删除', () => {
       externalDocId: 'doc-9',
       fileName: '考勤制度.docx',
       uploadStatus: 'FAILED',
-      errorMessage: '坏文件'
+      errorMessage: '坏文件',
+      origin: 'LOCAL',
+      readOnly: false
     });
     expect(unwrapKbDocuments(R(null))).toEqual([]);
   });
@@ -439,6 +447,100 @@ describe('知识库列表 / 文档列表 / 上传 / 重试 / 删除', () => {
       method: 'delete',
       custom: { silent: true }
     });
+  });
+});
+
+describe('Q3 文档列表新响应（KbDocumentListVo）与旧响应兼容', () => {
+  const EXTERNAL_VO = {
+    id: null,
+    connectionId: null,
+    kbId: 'kb-1',
+    externalDocId: 'ext-9',
+    fileName: '外部上传制度.pdf',
+    mimeType: null,
+    sizeBytes: null,
+    uploadStatus: 'READY',
+    errorMessage: null,
+    createTime: null,
+    updateTime: null,
+    origin: 'EXTERNAL',
+    readOnly: true
+  };
+
+  it('新响应：解出 items / externalUnavailable / externalMessage；外部行保留 id=null、origin、readOnly', () => {
+    const out = unwrapKbDocumentList(
+      R({ items: [DOCUMENT_VO, EXTERNAL_VO], externalUnavailable: false, externalMessage: null })
+    );
+    expect(out).toEqual({
+      items: [DOCUMENT_VO, EXTERNAL_VO],
+      externalUnavailable: false,
+      externalMessage: null
+    });
+    expect(out.items[1].id).toBeNull();
+    expect(out.items[1].externalDocId).toBe('ext-9');
+    expect(out.items[1].fileName).toBe('外部上传制度.pdf');
+    expect(out.items[1].origin).toBe('EXTERNAL');
+    expect(out.items[1].readOnly).toBe(true);
+  });
+
+  it('降级响应：externalUnavailable=true + externalMessage；兼容蛇形字段', () => {
+    const out = unwrapKbDocumentList(
+      R({ items: [DOCUMENT_VO], externalUnavailable: true, externalMessage: ' 知识库服务暂不可用 ' })
+    );
+    expect(out.externalUnavailable).toBe(true);
+    expect(out.externalMessage).toBe('知识库服务暂不可用');
+    expect(out.items).toEqual([DOCUMENT_VO]);
+
+    const snake = unwrapKbDocumentList(R({ items: [], external_unavailable: true, external_message: '连接超时' }));
+    expect(snake).toEqual({ items: [], externalUnavailable: true, externalMessage: '连接超时' });
+  });
+
+  it('旧响应兼容：后端仍返回数组时按全 LOCAL、externalUnavailable=false 处理，不崩', () => {
+    const legacy = { ...DOCUMENT_VO } as Record<string, unknown>;
+    delete legacy.origin;
+    delete legacy.readOnly;
+    for (const raw of [R([legacy]), { data: R([legacy]) }, [legacy]]) {
+      const out = unwrapKbDocumentList(raw);
+      expect(out.externalUnavailable).toBe(false);
+      expect(out.externalMessage).toBeNull();
+      expect(out.items).toHaveLength(1);
+      expect(out.items[0].id).toBe(3);
+      expect(out.items[0].origin).toBe('LOCAL');
+      expect(out.items[0].readOnly).toBe(false);
+    }
+    expect(unwrapKbDocumentList(R(null))).toEqual({ items: [], externalUnavailable: false, externalMessage: null });
+    expect(unwrapKbDocumentList({ items: null })).toEqual({ items: [], externalUnavailable: false, externalMessage: null });
+  });
+
+  it('对象形态里缺 origin / readOnly 的旧行：默认 LOCAL / false，不崩', () => {
+    const legacy = { ...DOCUMENT_VO } as Record<string, unknown>;
+    delete legacy.origin;
+    delete legacy.readOnly;
+    const out = unwrapKbDocumentList(R({ items: [legacy], externalUnavailable: false }));
+    expect(out.items[0].origin).toBe('LOCAL');
+    expect(out.items[0].readOnly).toBe(false);
+    expect(out.externalMessage).toBeNull();
+  });
+
+  it('listKbDocuments 端到端：统一 request + silent；返回新结构；旧数组响应也不崩', async () => {
+    requestMock.mockResolvedValueOnce(
+      R({ items: [EXTERNAL_VO], externalUnavailable: true, externalMessage: '外部服务不可用' }) as never
+    );
+    const out = await listKbDocuments('kb-1');
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/assistant/knowledge/documents',
+      method: 'get',
+      params: { kbId: 'kb-1' },
+      custom: { silent: true }
+    });
+    expect(out.externalUnavailable).toBe(true);
+    expect(out.externalMessage).toBe('外部服务不可用');
+    expect(out.items[0].origin).toBe('EXTERNAL');
+    expect(out.items[0].id).toBeNull();
+
+    requestMock.mockResolvedValueOnce(R([DOCUMENT_VO]) as never);
+    const legacyOut = await listKbDocuments('kb-1');
+    expect(legacyOut).toEqual({ items: [DOCUMENT_VO], externalUnavailable: false, externalMessage: null });
   });
 });
 

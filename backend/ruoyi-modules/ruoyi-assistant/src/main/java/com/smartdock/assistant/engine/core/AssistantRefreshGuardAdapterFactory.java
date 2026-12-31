@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.support.DailyQuotaDetector;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.agui.adapter.AguiAdapterConfig;
@@ -63,9 +64,25 @@ public class AssistantRefreshGuardAdapterFactory implements AguiAgentAdapterFact
                 askUserBridge.bindRun(threadId, runId);
                 // 注意：不能在这里 doFinally 解绑——断连只掉订阅者，run 仍在跑；
                 // thread→runId 留到下一轮覆盖即可（键按 thread 收敛，不会按 run 增长）
-                return runStreamHub.bridge(runId, original);
+                Flux<AguiEvent> normalized =
+                    original.map(AssistantRefreshGuardAdapterFactory::normalizeDailyQuotaError);
+                return runStreamHub.bridge(runId, normalized);
             }
         };
+    }
+
+    /**
+     * 2026-12-31 Q4：框架把异常转成 RUN_ERROR 帧时 code 按异常类型粗映射（如 INTERNAL_ERROR），
+     * 丢掉了业务码。这里把「当天免费额度用完」的帧统一标成结构化原因码 {@code quota_daily}，
+     * 前端不必靠中文模糊匹配；其它错误原样不动。
+     */
+    static AguiEvent normalizeDailyQuotaError(AguiEvent event) {
+        if (event instanceof AguiEvent.RunError err
+            && DailyQuotaDetector.isDailyQuota(err.message())) {
+            return new AguiEvent.RunError(err.threadId(), err.runId(), err.message(),
+                DailyQuotaDetector.CODE, err.timestamp(), err.rawEvent());
+        }
+        return event;
     }
 
     /**

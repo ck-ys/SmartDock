@@ -65,8 +65,11 @@ export interface KbKnowledgeBaseVo {
 
 export type KbDocumentStatus = 'UPLOADING' | 'PARSING' | 'READY' | 'FAILED';
 
+export type KbDocumentOrigin = 'LOCAL' | 'EXTERNAL';
+
 export interface KbDocumentVo {
-  id: string | number;
+  /** 外部上传的只读行 id 为 null（不代表本系统台账主键） */
+  id: string | number | null;
   connectionId: string | number | null;
   kbId: string | null;
   externalDocId: string | null;
@@ -77,6 +80,16 @@ export interface KbDocumentVo {
   errorMessage: string | null;
   createTime: string | null;
   updateTime: string | null;
+  /** LOCAL=经本系统上传；EXTERNAL=知识库服务里已有的外部文档（只读） */
+  origin: KbDocumentOrigin;
+  readOnly: boolean;
+}
+
+/** 知识库文档列表新响应（GET /assistant/knowledge/documents）：外部文档与本地台账同源合并 */
+export interface KbDocumentListVo {
+  items: KbDocumentVo[];
+  externalUnavailable: boolean;
+  externalMessage: string | null;
 }
 
 /** 专家知识来源绑定（与后端 `KbBinding` 同构；默认 topK=5 / scoreThreshold=0.3 / DEGRADE / enabled=true） */
@@ -378,15 +391,30 @@ export function unwrapKbKnowledgeBases(raw: unknown): KbKnowledgeBaseVo[] {
   return out;
 }
 
+function normalizeDocOrigin(raw: unknown): KbDocumentOrigin {
+  return str(raw).toUpperCase() === 'EXTERNAL' ? 'EXTERNAL' : 'LOCAL';
+}
+
 export function unwrapKbDocument(raw: unknown): KbDocumentVo | null {
   const obj = asRecord(unwrapEnvelope(raw));
   if (!obj) return null;
   const fileName = str(obj.fileName ?? obj.file_name) || '未命名文档';
   const externalDocId = nullableStr(obj.externalDocId ?? obj.external_doc_id);
-  const rawId = obj.id ?? externalDocId ?? fileName;
+  const origin = normalizeDocOrigin(obj.origin);
+  const rawId = obj.id;
+  let id: string | number | null;
+  if (origin === 'EXTERNAL') {
+    // 外部上传行不属本地台账：缺省 / null 一律保持 null，不回退到外部编号
+    id = rawId === undefined || rawId === null || String(rawId).trim() === '' ? null : typeof rawId === 'number' ? rawId : String(rawId);
+  } else if (rawId === undefined || rawId === null || String(rawId).trim() === '') {
+    // 旧上传 / 重试响应可能不回传 id，保留原有兜底
+    id = externalDocId ?? fileName;
+  } else {
+    id = typeof rawId === 'number' ? rawId : String(rawId);
+  }
   const connectionId = obj.connectionId ?? obj.connection_id ?? null;
   return {
-    id: typeof rawId === 'number' ? rawId : String(rawId),
+    id,
     connectionId: typeof connectionId === 'number' ? connectionId : nullableStr(connectionId),
     kbId: nullableStr(obj.kbId ?? obj.kb_id),
     externalDocId,
@@ -396,17 +424,49 @@ export function unwrapKbDocument(raw: unknown): KbDocumentVo | null {
     uploadStatus: normalizeDocStatus(obj.uploadStatus ?? obj.upload_status ?? obj.parse_status),
     errorMessage: nullableStr(obj.errorMessage ?? obj.error_message),
     createTime: nullableStr(obj.createTime ?? obj.create_time),
-    updateTime: nullableStr(obj.updateTime ?? obj.update_time)
+    updateTime: nullableStr(obj.updateTime ?? obj.update_time),
+    origin,
+    readOnly: origin === 'EXTERNAL' || obj.readOnly === true
   };
 }
 
+/** 旧接口（数组）兼容提取：等价于 unwrapKbDocumentList(raw).items */
 export function unwrapKbDocuments(raw: unknown): KbDocumentVo[] {
-  const out: KbDocumentVo[] = [];
-  for (const item of toArrayPayload(raw)) {
-    const d = unwrapKbDocument(item);
-    if (d) out.push(d);
+  return unwrapKbDocumentList(raw).items;
+}
+
+/**
+ * 解包文档列表：新响应 `{ items, externalUnavailable, externalMessage }`；
+ * 兼容旧响应（裸数组 / data 数组）→ 全 LOCAL、externalUnavailable=false，不崩。
+ */
+export function unwrapKbDocumentList(raw: unknown): KbDocumentListVo {
+  const empty: KbDocumentListVo = { items: [], externalUnavailable: false, externalMessage: null };
+  const cur = unwrapEnvelope(raw);
+  if (Array.isArray(cur)) {
+    const items: KbDocumentVo[] = [];
+    for (const item of cur) {
+      const d = unwrapKbDocument(item);
+      if (d) items.push(d);
+    }
+    return { items, externalUnavailable: false, externalMessage: null };
   }
-  return out;
+  const obj = asRecord(cur);
+  if (!obj) return empty;
+  const rawItems = Array.isArray(obj.items)
+    ? obj.items
+    : Array.isArray(obj.list)
+      ? obj.list
+      : Array.isArray(obj.data)
+        ? obj.data
+        : [];
+  const items: KbDocumentVo[] = [];
+  for (const item of rawItems) {
+    const d = unwrapKbDocument(item);
+    if (d) items.push(d);
+  }
+  const externalUnavailable = obj.externalUnavailable === true || obj.external_unavailable === true;
+  const externalMessage = nullableStr(obj.externalMessage ?? obj.external_message);
+  return { items, externalUnavailable, externalMessage };
 }
 
 /* ---------- 检索日志解包（camelCase 为主，兼容 snake_case 旧壳） ---------- */
@@ -611,7 +671,7 @@ export async function listKbKnowledgeBases(): Promise<KbKnowledgeBaseVo[]> {
   return unwrapKbKnowledgeBases(res);
 }
 
-export async function listKbDocuments(kbId?: string | null): Promise<KbDocumentVo[]> {
+export async function listKbDocuments(kbId?: string | null): Promise<KbDocumentListVo> {
   const config: Record<string, unknown> = {
     url: `${ROOT}/documents`,
     method: 'get',
@@ -620,7 +680,7 @@ export async function listKbDocuments(kbId?: string | null): Promise<KbDocumentV
   const id = str(kbId);
   if (id) config.params = { kbId: id };
   const res = await request(config);
-  return unwrapKbDocuments(res);
+  return unwrapKbDocumentList(res);
 }
 
 export async function uploadKbDocument(

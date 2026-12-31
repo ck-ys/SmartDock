@@ -25,7 +25,7 @@ RAF = 人口学系数 + Σ 各有效 HCC 系数 + 交互项（若模型包含）
 
 ## 参考来源
 
-- CMS：Risk Adjustment Technical Specifications（www.cms.gov，检索日期 2026-12-31）
-- CMS：Revised CMS-HCC Model Relative Factor Tables（www.cms.gov，检索日期 2026-12-31）
-- Wolters Kluwer：How CMS-HCC V28 impacts RAF scores（www.wolterskluwer.com，检索日期 2026-12-31）
-- Solventum：Diabetic HCCs（www.solventum.com，检索日期 2026-12-31）
+- CMS：Risk Adjustment Technical Specifications（https://www.cms.gov/ ，检索日期 2026-12-31）
+- CMS：Revised CMS-HCC Model Relative Factor Tables（https://www.cms.gov/ ，检索日期 2026-12-31）
+- Wolters Kluwer：How CMS-HCC V28 impacts RAF scores（https://www.wolterskluwer.com/ ，检索日期 2026-12-31）
+- Solventum：Diabetic HCCs（https://www.solventum.com/ ，检索日期 2026-12-31）

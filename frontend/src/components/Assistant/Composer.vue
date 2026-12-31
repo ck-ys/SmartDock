@@ -873,6 +873,11 @@
     <!-- 专家团（第三期）：新任务已选团、尚未开跑时的换团提示；开跑后不再显示 -->
     <p v-if="showTeamNewTaskHint" class="hint team-hint">新任务开始后不能中途换团；需要换团时新建一条任务即可。</p>
     <p class="hint">内容由 AI 生成，请注意核对</p>
+    <!-- Q6-1（2026-12-31 拍板）：审慎专家的辅助参考灰字行（仅 cautious=true 显示；原顶部横幅改到此行，详情打开非模态提醒卡） -->
+    <p v-if="cautiousHint" class="hint cautious-hint" data-cautious-hint>
+      <span class="ch-tx">{{ cautiousHint }}</span>
+      <button type="button" class="ch-detail" data-cautious-detail @click="emit('cautious-detail')">详情 ›</button>
+    </p>
     <!-- 隐藏文件选择（ATTACH：Q13 accept 与白名单同源，去掉 .ppt） -->
     <input ref="fileInputRef" type="file" hidden multiple :accept="ATTACH_ACCEPT" @change="onFileChange" />
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
@@ -964,6 +969,7 @@ import {
 import { buildPastedTextMeta, isLongPasteText, pastedTextChipLabel } from './pasteText';
 import { PROMPT_HISTORY_MAX, appendPromptHistory, promptHistoryDown, promptHistoryUp, readPromptHistory } from './composerHistory';
 import { conversationAddRows, fileAddRows } from './composerAddMenu';
+import { cautiousHintText, type CautiousExpertLike } from './cautiousNotice';
 import { choosePopupSide, clampOpenWidth, popupMaxHeight } from './popupGeometry';
 import { formatFinalMultiplier } from '@/utils/modelRate';
 import { matchAiCapability } from '@/api/smartdock/ai';
@@ -1051,12 +1057,16 @@ const props = defineProps<{
   /** 是否智能体工作台宿主：Q4 上下文浮层新结构/文案/剩余条只给工作台；
    *  旧 /ai/assistant 与旧后台抽屉保持原结构（默认 false） */
   agentWorkspace?: boolean;
+  /** Q6-1（2026-12-31 拍板）：当前选中的审慎专家；仅 cautious=true 时输入框下方显示灰字行 */
+  cautiousExpert?: CautiousExpertLike | null;
 }>();
 /* ===== 专家 / 专家团入口（统一 ExpertTeamPicker 接管选择与锁定隐藏，这里只保留新任务换团提示） ===== */
 /** 新任务已选团、尚未开跑时的换团提示（开跑后不再显示） */
 const showTeamNewTaskHint = computed(
   () => !!props.agentWorkspace && !!selectedTeam.value && !teamInConversation.value && !!props.state.draftMode
 );
+/** Q6-1：审慎专家灰字行文案（非审慎专家为空串，不渲染） */
+const cautiousHint = computed(() => cautiousHintText(props.cautiousExpert));
 
 /** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
 const todoCapsule = computed(() => {
@@ -1103,6 +1113,8 @@ const emit = defineEmits<{
   'edit-submit': [text: string, stamp: string, fwd: Record<string, unknown>, attachments?: SentAttachmentCard[]];
   /** Q8 消息编辑：编辑条上的「取消」 */
   'edit-cancel': [];
+  /** Q6-1：点输入框下方灰字「详情 ›」——宿主打开非模态审慎提醒卡 */
+  'cautious-detail': [];
 }>();
 
 const QN = '①②③④⑤⑥⑦⑧⑨';
@@ -7465,6 +7477,46 @@ html[data-palette='zcode'] .dcs-comp {
   max-width: var(--dcs-col-max, 900px);
   margin-left: auto;
   margin-right: auto;
+}
+/* Q6-1（2026-12-31 拍板）：审慎专家辅助参考灰字行——1440 一行约 18px、390 自动换行约 42px，不横向溢出 */
+.cautious-hint {
+  margin: 6px auto 0;
+  max-width: var(--dcs-col-max, 900px);
+  padding: 0 10px;
+  box-sizing: border-box;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  color: var(--dcs-text-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+
+  .ch-tx {
+    overflow-wrap: anywhere;
+  }
+
+  .ch-detail {
+    margin-left: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcs-text-secondary);
+    font-family: inherit;
+    font-size: var(--dcs-font-xs);
+    line-height: 1.5;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dcs-text-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--el-color-primary);
+      outline-offset: 2px;
+      border-radius: var(--dcs-radius-sm);
+    }
+  }
 }
 /* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词 */
 @media (max-width: 640px) {

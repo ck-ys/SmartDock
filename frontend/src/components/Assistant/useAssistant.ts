@@ -62,6 +62,7 @@ import { parseToolJson } from './toolJson';
 import {
   knowledgeStatusFromRunError,
   mergeKnowledgeReferences,
+  parseKnowledgePreSearchEvent,
   parseKnowledgeSearchResult,
   type KnowledgeReference,
   type KnowledgeSearchStatus
@@ -424,6 +425,9 @@ export interface AssistantTurn {
   knowledgeSources?: KnowledgeReference[];
   /** 本轮知识库检索状态：OK / EMPTY / DEGRADED / BLOCKED；null/undefined=未调用过知识库 */
   knowledgeStatus?: KnowledgeSearchStatus | null;
+  /** 2026-12-31 Q1：本轮由系统先查知识库（CUSTOM knowledge_pre_search）——
+   *  true 时 TurnBlock 用系统先查专用状态行 / 尾注；false/undefined=旧流程（模型自查） */
+  knowledgePreSearch?: boolean;
   /** 批6-#2：回答被中断标记——历史回放消费 end_reason（partial=仍在生成/刚断连，
    *  truncated=终局中断），气泡尾部亮「回答被中断」徽标；正常轮恒 false */
   interrupted?: boolean;
@@ -633,7 +637,8 @@ function emptyTurn(question: string): AssistantTurn {
     askUsers: [],
     askReceipts: [],
     knowledgeSources: [],
-    knowledgeStatus: null
+    knowledgeStatus: null,
+    knowledgePreSearch: false
   };
 }
 
@@ -1240,6 +1245,25 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             v.source === 'WALLET' || v.source === 'PREPAID' || v.source === 'PREPAID+WALLET' || v.source === 'NONE'
               ? v.source
               : '';
+        } else if (name === 'knowledge_pre_search') {
+          // 2026-12-31 Q1 系统先查知识库（CUSTOM 事件）：审慎专家回答前由后端先检索并下发
+          // 状态与引用；容错解析，非法/缺失事件忽略（旧后端不发该事件时保持既有模型自查流程）
+          const pre = parseKnowledgePreSearchEvent(value);
+          if (pre) {
+            turn.knowledgePreSearch = true;
+            if (pre.status === 'OK') {
+              // 只在 OK 时合并引用（编号去重 / 最多 10 条，规则与模型自查 knowledge_search 一致）
+              turn.knowledgeSources = mergeKnowledgeReferences(turn.knowledgeSources, pre.references);
+              turn.knowledgeStatus = turn.knowledgeSources.length > 0 ? 'OK' : 'EMPTY';
+            } else if (pre.status === 'BLOCKED') {
+              turn.knowledgeStatus = 'BLOCKED';
+              turn.knowledgeSources = [];
+            } else if (pre.status === 'DEGRADED') {
+              turn.knowledgeStatus = 'DEGRADED';
+            } else if ((turn.knowledgeSources?.length ?? 0) === 0) {
+              turn.knowledgeStatus = 'EMPTY';
+            }
+          }
         } else if (name === 'memory_turn' && value && typeof value === 'object') {
           // ckys3 解锁板题8/题9：本轮记忆可见（注入条数/字数 + 同主题覆盖的 旧→新）
           const v = value as {

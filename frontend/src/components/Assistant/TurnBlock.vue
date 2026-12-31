@@ -39,6 +39,19 @@
       <span v-if="hasProcess" class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
     </component>
 
+    <!-- 2026-12-31 Q1：系统先查知识库状态行（回答上方）；仅 knowledgePreSearch 回合显示，BLOCKED 走阻断拒绝卡 -->
+    <template v-if="turn.knowledgePreSearch">
+      <div v-if="turn.knowledgeStatus === 'BLOCKED'" class="ecard kb-notice blocked" role="alert">
+        <IconSpan name="ban" :size="14" />
+        <span>{{ KNOWLEDGE_BLOCKED_TEXT }}</span>
+      </div>
+      <div v-else-if="turn.knowledgeStatus === 'DEGRADED'" class="ecard kb-notice degraded" role="status">
+        <IconSpan name="warn" :size="14" />
+        <span>{{ preSearchStatusLine }}</span>
+      </div>
+      <div v-else-if="preSearchStatusLine" class="kb-presearch" role="status">{{ preSearchStatusLine }}</div>
+    </template>
+
     <!-- 过程行时间线（2026-12-20 拍板 Q1–Q7）：正文段、思考段、待办、子智能体、合并过程行、单步行
          全部按事件 seq 交错；整轮收起（点状态条）只藏过程行，正文与子智能体摘要保留 -->
     <div class="tl">
@@ -594,16 +607,19 @@
       <div v-if="live && !folded" class="proc-live">工作中 {{ durText }}</div>
     </div>
 
-    <!-- 外接知识库（二期之二 WP4-B）：降级 / 阻断 / 空结果提示；普通对话无知识库状态时不渲染 -->
-    <div v-if="turn.knowledgeStatus === 'DEGRADED'" class="ecard kb-notice degraded" role="status">
-      <IconSpan name="warn" :size="14" />
-      <span>{{ KNOWLEDGE_UNAVAILABLE_TEXT }}</span>
-    </div>
-    <div v-else-if="turn.knowledgeStatus === 'BLOCKED'" class="ecard kb-notice blocked" role="alert">
-      <IconSpan name="ban" :size="14" />
-      <span>{{ KNOWLEDGE_BLOCKED_TEXT }}</span>
-    </div>
-    <div v-else-if="turn.knowledgeStatus === 'EMPTY'" class="kb-empty" role="status">{{ KNOWLEDGE_EMPTY_TEXT }}</div>
+    <!-- 外接知识库（二期之二 WP4-B）：降级 / 阻断 / 空结果提示；普通对话无知识库状态时不渲染。
+         系统先查（knowledgePreSearch）走回答上方的专用状态行与尾注，模型自查 knowledge_search 保持既有文案不变 -->
+    <template v-if="!turn.knowledgePreSearch">
+      <div v-if="turn.knowledgeStatus === 'DEGRADED'" class="ecard kb-notice degraded" role="status">
+        <IconSpan name="warn" :size="14" />
+        <span>{{ KNOWLEDGE_UNAVAILABLE_TEXT }}</span>
+      </div>
+      <div v-else-if="turn.knowledgeStatus === 'BLOCKED'" class="ecard kb-notice blocked" role="alert">
+        <IconSpan name="ban" :size="14" />
+        <span>{{ KNOWLEDGE_BLOCKED_TEXT }}</span>
+      </div>
+      <div v-else-if="turn.knowledgeStatus === 'EMPTY'" class="kb-empty" role="status">{{ KNOWLEDGE_EMPTY_TEXT }}</div>
+    </template>
 
     <!-- 已用工具章（原型 stamp）：UI 专项批1 删除——折叠态胶囊「用了 N 个工具」、
          展开态工具行 verb 双侧都与其重复（视觉评审 ui3 两轮实锤），动词语义留这两处承载 -->
@@ -931,6 +947,9 @@ ${it.url}`"
     <!-- 外接知识库来源卡（二期之二 WP4-B）：编号与正文 [n] 对应；1440 双列 / 390 单列 -->
     <knowledge-sources v-if="hasFoot && knowledgeItems.length" :sources="knowledgeItems" :hot-ref="hotRef" />
 
+    <!-- 2026-12-31 Q1：系统先查知识库的回答尾注（仅系统先查回合显示；模型自查流程沿用既有来源卡/提示） -->
+    <div v-if="hasFoot && preSearchFootnote" class="kb-footnote" role="note">{{ preSearchFootnote }}</div>
+
     <!-- 追问 chips（原型 fu）——业务反馈批1015c Q10(拍板A)：删静态兜底池，贴题追问宁缺毋滥
          （对齐 lobe-chat/open-webui：侧车生成失败就不显示，不再回退写死的通用问题冒充贴题）；
          空回答轮不挂推荐题（业务批10 #2 口径保留）；点击=填入输入框（业务批(1015) Q10） -->
@@ -1122,6 +1141,8 @@ import {
   KNOWLEDGE_BLOCKED_TEXT,
   KNOWLEDGE_EMPTY_TEXT,
   KNOWLEDGE_UNAVAILABLE_TEXT,
+  knowledgePreSearchFootnote,
+  knowledgePreSearchStatusText,
   knowledgeStepSummary,
   parseKnowledgeSearchResult
 } from './knowledgeRefs';
@@ -1925,6 +1946,25 @@ const sourceItems = computed<SrcItem[]>(() =>
 );
 /** 知识库来源卡（编号按工具 index，可能不连续） */
 const knowledgeItems = computed(() => props.turn.knowledgeSources ?? []);
+/** 2026-12-31 Q1：系统先查知识库状态行文案（仅 knowledgePreSearch 回合） */
+const preSearchStatusLine = computed(() =>
+  props.turn.knowledgePreSearch
+    ? knowledgePreSearchStatusText(props.turn.knowledgeStatus, knowledgeItems.value.length)
+    : ''
+);
+/** 2026-12-31 Q1：系统先查回答尾注；模型有正文才显示「来自模型通用知识」兜底说明 */
+const preSearchFootnote = computed(() => {
+  if (!props.turn.knowledgePreSearch) {
+    return '';
+  }
+  const t = props.turn;
+  const hasAnswer = !!(
+    t.bufText?.trim() ||
+    t.answerHtml?.trim() ||
+    (t.textSegs ?? []).some((seg) => (seg.text ?? '').trim())
+  );
+  return knowledgePreSearchFootnote(t.knowledgeStatus, knowledgeItems.value.length, hasAnswer);
+});
 /** 正文 [n] 可点范围：有知识库来源时只认这些 index（未知编号不做死链），否则沿用联网搜索条数 */
 const refTargets = computed<number[] | number>(() =>
   knowledgeItems.value.length ? knowledgeItems.value.map((k) => k.index) : sourceItems.value.length
@@ -5566,6 +5606,19 @@ html[data-palette='zcode'] .dcs-turn {
   font-size: var(--dcs-font-base);
   line-height: 1.6;
   color: var(--dcs-text-secondary);
+}
+/* 2026-12-31 Q1：系统先查知识库状态行与回答尾注 */
+.kb-presearch {
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.kb-footnote {
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
 }
 /* 业务批(1015) Q9：人话化错误的原始报错折叠——默认收起不吓人，展开可拷给排错 */
 .ec-detail {

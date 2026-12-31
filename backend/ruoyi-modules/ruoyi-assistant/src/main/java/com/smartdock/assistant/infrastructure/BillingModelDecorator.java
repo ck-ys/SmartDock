@@ -26,6 +26,7 @@ import com.smartdock.service.support.AiTokenUsageSnapshot;
 import com.smartdock.service.support.TenantWalletService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.support.AssistantRunIssues;
+import com.smartdock.assistant.support.DailyQuotaDetector;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
@@ -252,7 +253,10 @@ public class BillingModelDecorator implements Model {
             // exhausted" 不含特征词，根因（401/429/超时）才判得出码；suppressed
             // 也纳入（429 常埋在 suppressed，见 isQuotaLike 同款口径）
             String signature = failureSignature(err);
-            String code = AssistantRunIssues.classify(null, signature);
+            // 2026-12-31 Q4：当天免费额度用完单独成码（直接扫完整异常链，避免 600 字签名截断漏判）
+            String code = DailyQuotaDetector.isDailyQuota(err)
+                ? AssistantRunIssues.QUOTA_DAILY
+                : AssistantRunIssues.classify(null, signature);
             runLedgerService.recordRunIssueForRunningRun(runId, code, signature);
         } catch (Exception e) {
             log.warn("[AssistantBilling] 模型失败问题行落库跳过(不影响主流): {}", e.getMessage());
@@ -464,11 +468,24 @@ public class BillingModelDecorator implements Model {
             // 真实原因是额度或频率封顶，唯一有效出路是换模型/充值。这里按错误链（含 cause
             // 与 suppressed）找 429 特征，命中就给一条带出路的文案。
             .onErrorMap(
-                ex -> isQuotaLike(reactor.core.Exceptions.unwrap(ex)),
-                ex -> new ServiceException(
-                    "模型额度或频率已到上限（服务商回了 429），约 "
-                        + retryAfterSeconds(reactor.core.Exceptions.unwrap(ex))
-                        + " 秒后可再试。也可以在输入框敲「/模型」换一个模型", 429))
+                ex -> {
+                    Throwable root = reactor.core.Exceptions.unwrap(ex);
+                    // 2026-12-31 Q4：当天免费额度用完（如 free-models-per-day）即使原文不带
+                    // 429/rate/quota 字样也必须进分流；未命中保持旧判定完全不变
+                    return DailyQuotaDetector.isDailyQuota(root) || isQuotaLike(root);
+                },
+                ex -> {
+                    Throwable root = reactor.core.Exceptions.unwrap(ex);
+                    if (DailyQuotaDetector.isDailyQuota(root)) {
+                        // 独立原因码 quota_daily：HTTP 语义码保持 429，不写「约 N 秒后可再试」
+                        // （等重试窗口不会恢复），服务商原文由 doOnError 侧落 issue.detail
+                        return new ServiceException(DailyQuotaDetector.MESSAGE, 429);
+                    }
+                    return new ServiceException(
+                        "模型额度或频率已到上限（服务商回了 429），约 "
+                            + retryAfterSeconds(root)
+                            + " 秒后可再试。也可以在输入框敲「/模型」换一个模型", 429);
+                })
             // 业务批7 Q13：agentscope 框架模型重试耗尽抛 RetryExhaustedException（英文
             // "Retries exhausted: 2/2" 原样直出界面）——此处统一映射人话；侧车链自身
             // 吞异常不受影响，正常失败原因（非重试耗尽）原样透传不遮蔽。

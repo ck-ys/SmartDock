@@ -379,6 +379,83 @@ export function knowledgeStatusFromRunError(message?: string, code?: string): Kn
   return null;
 }
 
+export interface KnowledgePreSearchResult {
+  status: KnowledgeSearchStatus;
+  references: KnowledgeReference[];
+  query: string;
+}
+
+/**
+ * 解析 CUSTOM `knowledge_pre_search` 事件（2026-12-31 Q1 系统先查知识库）。
+ *
+ * <p>契约：`{ status: "OK|EMPTY|DEGRADED|BLOCKED", references: [...], query }`。
+ * 事件值可为对象或 JSON 字符串（兼容双层编码）。容错：非对象 / 缺状态 / 未知状态返回
+ * null（调用方保持现状，旧后端不发该事件时不影响既有模型自查流程）；非 OK 状态不携带
+ * 引用（不伪造引用）；OK 但没有任何合法引用按 EMPTY 处理。</p>
+ */
+export function parseKnowledgePreSearchEvent(raw: unknown): KnowledgePreSearchResult | null {
+  let payload: Record<string, unknown> | null = null;
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (!text) {
+      return null;
+    }
+    const parsed = parseToolJson(text);
+    payload = parsed ? asRecord(parsed) : null;
+  } else {
+    payload = asRecord(raw);
+  }
+  if (!payload) {
+    return null;
+  }
+  const norm = normalizeStatus(payload.status);
+  if (!norm.status) {
+    return null;
+  }
+  const references =
+    norm.status === 'OK'
+      ? parseKnowledgeReferences(payload.references).filter((r) => r.index <= KNOWLEDGE_MAX_SOURCES)
+      : [];
+  const status: KnowledgeSearchStatus = norm.status === 'OK' && references.length === 0 ? 'EMPTY' : norm.status;
+  return {
+    status,
+    references: status === 'OK' ? references : [],
+    query: typeof payload.query === 'string' ? payload.query.trim() : ''
+  };
+}
+
+/** 系统先查知识库状态行文案；BLOCKED 走既有阻断卡，返回空串不重复渲染 */
+export function knowledgePreSearchStatusText(
+  status: KnowledgeSearchStatus | null | undefined,
+  referenceCount: number
+): string {
+  switch (status) {
+    case 'OK':
+      return referenceCount > 0 ? `已查知识库 · 命中 ${referenceCount} 条` : '未命中相关资料';
+    case 'EMPTY':
+      return '未命中相关资料';
+    case 'DEGRADED':
+      return KNOWLEDGE_UNAVAILABLE_TEXT;
+    default:
+      return '';
+  }
+}
+
+/** 系统先查知识库的回答尾注（仅 knowledgePreSearch=true 的回合使用）；空串=不显示 */
+export function knowledgePreSearchFootnote(
+  status: KnowledgeSearchStatus | null | undefined,
+  referenceCount: number,
+  hasAnswer: boolean
+): string {
+  if (referenceCount > 0) {
+    return `本回答引用了知识库 ${referenceCount} 条资料`;
+  }
+  if (hasAnswer && (status === 'EMPTY' || status === 'DEGRADED')) {
+    return '知识库里没有找到相关资料，以下内容来自模型通用知识';
+  }
+  return '';
+}
+
 /** 状态 → 界面固定提示文案（不把后端原始报错 / 连接地址铺给用户） */
 export function knowledgeNoticeFor(status: KnowledgeSearchStatus | null | undefined): string {
   switch (status) {

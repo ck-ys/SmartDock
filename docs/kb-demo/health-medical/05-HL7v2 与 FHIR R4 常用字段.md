@@ -21,5 +21,5 @@ HL7 官方提供 v2-to-FHIR 映射指南：一种 v2 段或消息类型对应一
 ## 参考来源
 
 - HL7 FHIR R4 Datatypes Mappings（http://hl7.org/fhir/R4/datatypes-mappings.html ，检索日期 2026-12-31）
-- HL7 Version 2 to FHIR Implementation Guide（build.fhir.org/ig/HL7/v2-to-fhir ，检索日期 2026-12-31）
-- HL7 v2-to-FHIR OBX 映射表（github.com/HL7/v2-to-fhir，检索日期 2026-12-31）
+- HL7 Version 2 to FHIR Implementation Guide（https://build.fhir.org/ig/HL7/v2-to-fhir/ ，检索日期 2026-12-31）
+- HL7 v2-to-FHIR OBX 映射表（https://github.com/HL7/v2-to-fhir ，检索日期 2026-12-31）

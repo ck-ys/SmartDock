@@ -25,8 +25,8 @@
 
 ## 参考来源
 
-- Investopedia：Modified Dietz Method（www.investopedia.com/terms/modifieddietzmethod.asp，检索日期 2026-12-31）
-- Portfolio Optimizer：The Mathematics of Portfolio Return（portfoliooptimizer.io，检索日期 2026-12-31）
-- IBKR：Money Weighted Return and Time Weighted Return（www.ibkrguides.com，检索日期 2026-12-31）
-- Kitces：Volatility Drag: How Variance Drains Investment Returns（www.kitces.com，检索日期 2026-12-31）
-- Wikipedia：Modified Dietz method（en.wikipedia.org/wiki/Modified_Dietz_method，检索日期 2026-12-31）
+- Investopedia：Modified Dietz Method（https://www.investopedia.com/terms/m/modifieddietzmethod.asp ，检索日期 2026-12-31）
+- Portfolio Optimizer：The Mathematics of Portfolio Return（https://portfoliooptimizer.io/ ，检索日期 2026-12-31）
+- IBKR：Money Weighted Return and Time Weighted Return（https://www.ibkrguides.com/ ，检索日期 2026-12-31）
+- Kitces：Volatility Drag: How Variance Drains Investment Returns（https://www.kitces.com/ ，检索日期 2026-12-31）
+- Wikipedia：Modified Dietz method（https://en.wikipedia.org/wiki/Modified_Dietz_method ，检索日期 2026-12-31）

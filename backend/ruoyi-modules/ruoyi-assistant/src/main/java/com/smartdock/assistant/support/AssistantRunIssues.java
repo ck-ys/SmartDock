@@ -4,7 +4,7 @@ package com.smartdock.assistant.support;
  * 「这一轮为什么没回答」原因码纯函数（2026-11-11 拍板 Q1-3/Q2-2/Q4-2）。
  *
  * <p>两张嘴说话：判据只认服务商错误帧里的 code/message 与「本轮有没有正文/工具」，
- * 输出固定六码——empty（正常结束但一个字没回）/ rate / quota / timeout / auth / other。
+ * 输出固定七码——empty（正常结束但一个字没回）/ rate / quota / quota_daily / timeout / auth / other。
  * 人话文案放前端映射表，这里零依赖、可单测钉死。</p>
  *
  * <p>边界（拍板时的共识）：准入闸/计费前置拦截发生在 run 行落库之前，服务端没有
@@ -19,6 +19,8 @@ public final class AssistantRunIssues {
     public static final String RATE = "rate";
     /** 余额或配额用尽（quota / 额度不足 / 欠费门槛） */
     public static final String QUOTA = "quota";
+    /** 当天/免费额度用完（2026-12-31 Q4：free-models-per-day 等；等重试窗口无用，需换模型） */
+    public static final String QUOTA_DAILY = DailyQuotaDetector.CODE;
     /** 响应超时 */
     public static final String TIMEOUT = "timeout";
     /** 鉴权失败（钥匙无效/过期，401/403） */
@@ -39,7 +41,12 @@ public final class AssistantRunIssues {
      * 比不说更糟。
      */
     public static String classify(String code, String message) {
-        String text = ((code == null ? "" : code) + " " + (message == null ? "" : message)).toLowerCase();
+        String raw = (code == null ? "" : code) + " " + (message == null ? "" : message);
+        // 2026-12-31 Q4：当天免费额度用完优先于 429/rate（其原文常同时带 429 与 quota）
+        if (DailyQuotaDetector.isDailyQuota(raw)) {
+            return QUOTA_DAILY;
+        }
+        String text = raw.toLowerCase();
         if (text.isEmpty()) {
             return OTHER;
         }

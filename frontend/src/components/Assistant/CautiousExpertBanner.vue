@@ -44,9 +44,18 @@
  * 仅当选中专家 cautious=true 时渲染；免责声明 / 禁止项优先取列表带来的元数据，
  * 列表缺这两个字段时按专家 id 调详情接口补取（失败时不渲染空边界块，横幅仍在）。
  * 非审慎专家不渲染横幅、不发请求。
+ *
+ * 2026-12-31 Q6-1：对话工作台顶部不再挂载本组件（改由输入框下方灰字行 +
+ * CautiousExpertReminder 非模态提醒卡接管）；组件保留，元数据补取逻辑抽到 cautiousNotice.ts 共用。
  */
 import { computed, ref, watch } from 'vue';
-import { getExpert } from '@/api/smartdock/assistant/expert';
+import {
+  cleanCautiousText,
+  cleanProhibitedList,
+  expertHasOwnBoundary,
+  hasCautiousExpertId,
+  loadCautiousBoundary
+} from './cautiousNotice';
 
 export interface CautiousBannerExpert {
   id?: number | string | null;
@@ -63,27 +72,10 @@ const fetchedProhibited = ref<string[]>([]);
 const expanded = ref(false);
 let seq = 0;
 
-function cleanText(v: unknown): string {
-  return typeof v === 'string' ? v.trim() : '';
-}
-
-function cleanList(v: unknown): string[] {
-  if (typeof v === 'string') {
-    const s = v.trim();
-    return s ? [s] : [];
-  }
-  if (!Array.isArray(v)) return [];
-  const out: string[] = [];
-  for (const item of v) {
-    if (typeof item === 'string' && item.trim()) out.push(item.trim());
-  }
-  return out;
-}
-
 const isCautious = computed(() => props.expert?.cautious === true);
-const expertName = computed(() => cleanText(props.expert?.name));
-const ownDisclaimer = computed(() => cleanText(props.expert?.disclaimer));
-const ownProhibited = computed(() => cleanList(props.expert?.prohibited));
+const expertName = computed(() => cleanCautiousText(props.expert?.name));
+const ownDisclaimer = computed(() => cleanCautiousText(props.expert?.disclaimer));
+const ownProhibited = computed(() => cleanProhibitedList(props.expert?.prohibited));
 const disclaimerText = computed(() => ownDisclaimer.value || fetchedDisclaimer.value);
 const prohibitedList = computed(() => (ownProhibited.value.length ? ownProhibited.value : fetchedProhibited.value));
 const hasBoundary = computed(() => disclaimerText.value !== '' || prohibitedList.value.length > 0);
@@ -97,19 +89,13 @@ watch(
     const my = ++seq;
     const exp = props.expert;
     if (!exp || exp.cautious !== true) return;
-    if (cleanText(exp.disclaimer) || cleanList(exp.prohibited).length > 0) return;
-    if (exp.id === null || exp.id === undefined || String(exp.id).trim() === '') return;
-    try {
-      const d = await getExpert(exp.id);
-      if (my !== seq) return;
-      const disc = cleanText(d?.disclaimer);
-      const list = cleanList(d?.prohibited);
-      fetchedDisclaimer.value = disc;
-      fetchedProhibited.value = list;
-      if (disc || list.length) expanded.value = true;
-    } catch {
-      /* 补取失败：保留横幅，不渲染空的安全边界块 */
-    }
+    if (expertHasOwnBoundary(exp)) return;
+    if (!hasCautiousExpertId(exp)) return;
+    const boundary = await loadCautiousBoundary(exp);
+    if (my !== seq) return;
+    fetchedDisclaimer.value = boundary.disclaimer;
+    fetchedProhibited.value = boundary.prohibited;
+    if (boundary.disclaimer || boundary.prohibited.length) expanded.value = true;
   },
   { immediate: true }
 );
