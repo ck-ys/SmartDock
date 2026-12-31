@@ -80,3 +80,78 @@ export function defaultOutsideScopeName(input: DefaultOutsideScopeInput): string
   }
   return input.defaultModelName || null;
 }
+
+/** 模型行标签：默认行永远只显示「默认」；手选的非默认 pin 行显示「上次使用」；其余无标签 */
+export type ModelRowTag = '' | 'default' | 'last';
+
+export function modelRowTag(
+  configId: string | number | null | undefined,
+  defaultConfigId: string | null,
+  pin: string | null
+): ModelRowTag {
+  if (configId == null || configId === '') {
+    return '';
+  }
+  const id = String(configId);
+  if (defaultConfigId && id === String(defaultConfigId)) {
+    return 'default';
+  }
+  if (pin && id === pin) {
+    return 'last';
+  }
+  return '';
+}
+
+export function modelRowTagLabel(tag: ModelRowTag): string {
+  if (tag === 'default') {
+    return '默认';
+  }
+  if (tag === 'last') {
+    return '上次使用';
+  }
+  return '';
+}
+
+/** 点选一行后的新 pin：选中的是默认行就清 pin（恢复跟随管理员默认），否则钉住所选模型 */
+export function nextModelPin(picked: string | null, defaultConfigId: string | null): string | null {
+  if (!picked) {
+    return null;
+  }
+  if (defaultConfigId && picked === String(defaultConfigId)) {
+    return null;
+  }
+  return picked;
+}
+
+/** 旧 pin 自愈：选项未加载（空清单）时不误删；已加载但命中不到（下线/无权限）就清空回落默认 */
+export function healModelPin(pin: string | null, optionIds: readonly string[]): string | null {
+  if (!pin) {
+    return null;
+  }
+  if (!optionIds.length) {
+    return pin;
+  }
+  return optionIds.includes(pin) ? pin : null;
+}
+
+export interface ModelPickerHintInput {
+  /** switch = 从 Q4 卡片「换一个模型」打开；normal = 平时点开选择器 */
+  mode: 'switch' | 'normal';
+  hasPin: boolean;
+  defaultProviderLabel?: string;
+}
+
+/** 选择器底部说明行：Q4 切换模式只讲切换不自动重发；普通模式讲 Q5 沿用「上次使用」 */
+export function modelPickerHint(input: ModelPickerHintInput): string {
+  if (input.mode === 'switch') {
+    return '选中只切换模型，不自动重发；回到卡片点「再问一次」';
+  }
+  if (!input.hasPin) {
+    return '新任务会跟随管理员设的默认模型';
+  }
+  const provider = String(input.defaultProviderLabel || '').trim();
+  if (provider) {
+    return `新任务会沿用「上次使用」这一行。想回到管理员设的默认模型：在厂商里切回 ${provider}，选带「默认」标签的那一行。`;
+  }
+  return '新任务会沿用「上次使用」这一行。想回到管理员设的默认模型：在厂商里切到默认模型所在厂商，选带「默认」标签的那一行。';
+}

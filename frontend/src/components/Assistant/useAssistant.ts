@@ -111,14 +111,33 @@ export function folderIdForRun(
 /** 2026-11-11 拍板 Q3-2/Q4-2：原因码 → 空回答卡人话 + 下一步动作。文案只在这张表，
  *  TurnBlock（卡片）与 StatPanel（状态行）共用；后端只发六码，改文案不动后端。
  *  unknown 码不进表（表里查不到走旧通用文案，向前兼容后端新增码） */
-export const ASSISTANT_ISSUE_COPY: Record<string, { text: string; action: 'retry' | 'wait' | 'quota' | 'admin' }> = {
+export const ASSISTANT_ISSUE_COPY: Record<
+  string,
+  { text: string; action: 'retry' | 'wait' | 'quota' | 'admin' | 'quotaDaily' }
+> = {
   empty: { text: '服务商返回了空回答（这次没有正文）', action: 'retry' },
   rate: { text: '请求太频繁，被限流了', action: 'wait' },
   quota: { text: '这个模型的余额或配额用完了', action: 'quota' },
+  quota_daily: { text: '这个模型今天的免费次数已用完，明天恢复', action: 'quotaDaily' },
   timeout: { text: '模型这次响应超时', action: 'retry' },
   auth: { text: '模型的钥匙无效或已过期', action: 'admin' },
   other: { text: '这次没有返回内容，原因未识别', action: 'retry' }
 };
+
+/**
+ * Q4：当天免费额度用完（quota_daily）识别——后端用 RUN_ERROR 码 quota_daily，或
+ * 429 但文案是固定中文话术（全局异常路径）；它不是限流，不能进 60 秒倒计时/自动重试。
+ */
+export function isQuotaDailyError(code: string | undefined, msg: string | undefined): boolean {
+  const c = String(code ?? '');
+  if (c === 'quota_daily') {
+    return true;
+  }
+  if (c === 'rate') {
+    return false;
+  }
+  return /今天的免费(?:额度|次数)已用完/.test(msg || '');
+}
 
 /**
  * Q7-B：429 不全是限流。后端每日额度 / 企业预算 / 个人积分 / 管理员暂停也回 429，
@@ -135,7 +154,7 @@ export function isRateLimitError(
   if (c === 'rate') {
     return true;
   }
-  if (/管理员已暂停|今日对话额度已用完|预算已用完|个人积分|积分不足|余额不足/.test(text)) {
+  if (/管理员已暂停|今日对话额度已用完|预算已用完|个人积分|积分不足|余额不足|今天的免费(?:额度|次数)已用完/.test(text)) {
     return false;
   }
   if (/限流|太频繁|too many requests|rate ?limit|请求频率/i.test(text)) {
@@ -722,8 +741,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     : getAgentPrefs(currentIdentity.userId || 'anon');
   const lastUseStorageKey = (): string =>
     scopedMode ? lastUseKey(currentIdentity, currentScope) : lastUseKey(currentIdentity.userId || 'anon');
-  const modelPinKeyFor = (tid: string): string =>
-    scopedAssistantKey('modelPin', currentIdentity, currentScope, tid);
+  // Q5：手选模型按「租户 + 账号 + 范围」记忆，不再带 threadId——新任务沿用上次手选
+  const modelPinKeyFor = (): string => scopedAssistantKey('modelPin', currentIdentity, currentScope);
   // 组件层可变绑定（工厂模式=直接取 options；单例模式=bind 栈顶）：
   // 批H P1-5 栈化——会话页 bind 抢占后路由离开，抽屉（layout 常驻不重挂）拿不回
   // getDraft。改为 push/pop：卸载方 unbind() 弹栈自动归还上一任；空栈=无宿主接管
@@ -1627,11 +1646,20 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             turn.knowledgeSources = [];
           }
         }
-        const isRate = isRateLimitError(msg, code, meta?.status);
+        const isQuotaDaily = isQuotaDailyError(code, msg);
+        const isRate = !isQuotaDaily && isRateLimitError(msg, code, meta?.status);
         // 二站 T4：契约错误=thread 悬挂 interrupt 未被 resume 覆盖（后端入口自动解锁的
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；
         // 人话指路「再发一遍」（拍板 Q3=A），重发时后端自动解锁接管
-        if (isRate) {
+        if (isQuotaDaily) {
+          // Q4：当天免费额度用完不是限流，不设倒计时、不进 60 秒提示、不自动重试；
+          // 只写专属原因码与原文，由消息流的专属提示卡接管
+          turn.issueCode = 'quota_daily';
+          turn.errorMsg = ASSISTANT_ISSUE_COPY.quota_daily.text;
+          turn.errorDetail = msg || '';
+          turn.rateLimited = false;
+          turn.retryAfterAt = undefined;
+        } else if (isRate) {
           // Q7-B：限流独立收口——解析 Retry-After（无头时读文案里的「约 N 秒」，再不行按 60 秒），
           // 不倒计时自动重发，倒计时结束由用户主动点重试；避免撞 429 继续烧配额
           const hint = meta?.retryAfter ?? retryAfterFromMessage(msg) ?? 60;
@@ -1662,7 +1690,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           turn.errorMsg = h.chat;
           turn.errorDetail = h.detail;
         }
-        turn.errorCode = isRate ? '429' : code || '';
+        turn.errorCode = isRate ? '429' : isQuotaDaily ? 'quota_daily' : code || '';
         turn.phase = 'error';        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
         // 2026-12-02 多审回修：
         // ① 旧回合的晚归错误不得把决策挂回已切走的新会话（代数不符直接不碰共享决策位）；
@@ -1681,6 +1709,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // 常规 · 失败自动重试（最多 1 次）：契约/暂停/鉴权/限流类不重试，避免把不可恢复错误再打一遍
         const retryable =
           !isRate &&
+          !isQuotaDaily &&
           code !== 'AGUI_INTERRUPT_CONTRACT_ERROR' &&
           !(msg && msg.startsWith('Agent is paused for human-in-the-loop')) &&
           !['401', '403', '409', '429'].includes(String(code || ''));
@@ -1781,16 +1810,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
   }
 
-  /** 批7 Q12-④ 同款单一真源：模型 pin 存于 Composer 的
-   *  assistant:modelPin:{userId}:{threadId}（与 thinkLevel 同源派生 userId）——
+  /** 批7 Q12-④ 同款单一真源 + Q5：模型 pin 存于 Composer 的
+   *  assistant:modelPin:<tenant>:<user>:<scope>（按租户+账号+范围，不分会话/新任务）——
    *  须知门放行/队列补发/快捷提问等内部路径不走 Composer fwdProps，统一在 runTurn
    *  出口注入（与 currentThinkTier 同坑同修，2026-10-09 E2E 实证放行路径丢参） */
   function currentModelPin(): string | null {
-    if (!persistKey) {
-      return null;
-    }
     try {
-      const v = localStorage.getItem(modelPinKeyFor(state.threadId));
+      const v = localStorage.getItem(modelPinKeyFor());
       return v && v.length > 0 ? v : null;
     } catch {
       return null;
@@ -3259,7 +3285,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       return;
     }
     const stillMine = () => state.turns[state.turns.length - 1] === turn && ['done', 'error', 'stopped'].includes(turn.phase);
-    const needIssue = () => stillMine() && !turn.bufText && !turn.answerHtml && turn.steps.length === 0 && !turn.issueCode;
+    const needIssue = () =>
+      stillMine() &&
+      !turn.bufText &&
+      !turn.answerHtml &&
+      turn.steps.length === 0 &&
+      (!turn.issueCode || (turn.issueCode === 'quota_daily' && !turn.issueDetail));
     const attemptIssue = (idx: number) => {
       globalThis.setTimeout(() => {
         if (!needIssue()) {
@@ -3269,9 +3300,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           getRunIssue(runId)
             .then((res) => {
               const row = (res as unknown as { data?: AssistantRunIssue | null })?.data;
-              if (row && stillMine() && !turn.issueCode) {
-                turn.issueCode = row.code;
-                turn.issueDetail = row.detail ?? null;
+              if (row && stillMine()) {
+                if (!turn.issueCode) {
+                  turn.issueCode = row.code;
+                  turn.issueDetail = row.detail ?? null;
+                } else if (turn.issueCode === 'quota_daily' && !turn.issueDetail && row.code === 'quota_daily') {
+                  turn.issueDetail = row.detail ?? null;
+                }
               }
             })
             .catch(() => {

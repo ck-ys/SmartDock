@@ -572,6 +572,10 @@
         :hide-last-error="!!dockSource"
         :subagent-mode="variant === 'agent'"
         :edit-enabled="editEnabled"
+        :can-use-default-model="composerModelState.canUseDefault"
+        :current-is-default="composerModelState.currentIsDefault"
+        @open-model-picker="onOpenModelPickerFromCard"
+        @retry-with-default="onRetryWithDefault"
         @edit-begin="onEditBegin"
         @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
@@ -695,6 +699,7 @@
         @view-files="onViewFiles"
         @compacted="onCompacted"
         @cautious-detail="openCautiousReminder"
+        @model-state="onComposerModelState"
       />
 
       <!-- 平台转向 STEP 3（2026-12-14）：会话页没接入模型——输入框已收起，这里由宿主在原位放一条说明
@@ -2934,6 +2939,23 @@ const cautiousReminderRef = ref<InstanceType<typeof CautiousExpertReminder>>();
 /** Q6-1：输入框下方灰字「详情 ›」→ 手动打开非模态审慎提醒卡（不受已读限制） */
 function openCautiousReminder() {
   cautiousReminderRef.value?.open();
+}
+/** Q4/Q5：Composer 实时上报的模型状态——当前是否管理员默认 / 默认模型是否可用 */
+const composerModelState = ref({ currentIsDefault: false, canUseDefault: false });
+function onComposerModelState(s: { currentIsDefault: boolean; canUseDefault: boolean }) {
+  composerModelState.value = s;
+}
+/** Q4：提示卡「换一个模型」→ 只打开输入条模型选择器（不自动重发） */
+function onOpenModelPickerFromCard() {
+  composerRef.value?.openModelPicker?.();
+}
+/** Q4：提示卡「用默认模型再问一次」→ 切回管理员默认模型并按原问题重发一次（发送中不重复触发） */
+function onRetryWithDefault(q: string) {
+  if (!q || state.sending) {
+    return;
+  }
+  composerRef.value?.switchToDefault?.();
+  onSend(q, '');
 }
 const capsuleRef = ref<{ hasOpenPop?: () => boolean; escClosePop?: () => boolean } | null>(null);
 // 反问卡答完/超时后把焦点还给输入框（与确认卡同口径；卡与 composer 共用同一块 dock）

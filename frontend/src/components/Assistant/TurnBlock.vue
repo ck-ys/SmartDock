@@ -816,9 +816,40 @@
     <!-- 2026-11-11 拍板 Q3-2/Q4-2：有原因码（服务端判因、刷新不丢）按码出人话+下一步；
          无码（拉取未到/历史旧行）回退通用文案。原文仅管理员可展开（Q2-2 脱敏后落库） -->
     <div v-if="emptyFail && !hideErrorCard && turn.knowledgeStatus !== 'BLOCKED'" class="ecard">
+      <!-- Q4（2026-12-31）：当天免费额度用完专属提示卡——原因 / 为什么等没用 / 出路三行，
+           不编造次数与恢复时刻；「换一个模型」只开选择器不自动重发 -->
+      <div v-if="quotaDaily" class="ec-qd">
+        <p class="ec-qd__why">这轮没等到回答：这个模型今天的免费次数已用完（明天恢复）</p>
+        <p class="ec-qd__wait">为什么等没用：这不是请求太快，等 60 秒再点还是失败</p>
+        <p class="ec-qd__way">
+          出路：先点
+          <button type="button" class="ec-recover ec-recover--inline" @click="emit('open-model-picker')">换一个模型</button>
+          选个别的模型，选好后再点
+          <button
+            v-if="turn.question"
+            type="button"
+            class="ec-recover ec-recover--inline"
+            title="按原问题重新生成这轮回答"
+            aria-label="再问一次"
+            :disabled="threadBusy"
+            @click="emit('resend-run', turn.question)"
+          >再问一次</button>
+          <template v-if="showDefaultRerun">
+            ，或
+            <button
+              type="button"
+              class="ec-recover ec-recover--inline"
+              title="切回管理员默认模型并按原问题重新发一次"
+              aria-label="用默认模型再问一次"
+              :disabled="threadBusy"
+              @click="emit('retry-with-default', turn.question)"
+            >用默认模型再问一次</button>
+          </template>
+        </p>
+      </div>
       <!-- Q11（2026-11-25 钱包批=案1）：额度用尽三行说清三件事——原因 / 找谁 / 出路。
            原版只有一句「请联系管理员充值或换模型」，成员看完不知道该找谁、还能不能继续。 -->
-      <div v-if="issueAction === 'quota'" class="ec-quota">
+      <div v-else-if="issueAction === 'quota'" class="ec-quota">
         <p class="ec-quota__why">这轮没等到回答：<b>{{ issueLine }}</b></p>
         <p class="ec-quota__who">找谁：联系{{ issueAdmin ? '平台管理员' : '你们单位的管理员' }}充值</p>
         <p class="ec-quota__way">
@@ -1218,8 +1249,11 @@ const props = withDefaults(
     hideErrorCard?: boolean;
     /** WP-E：agent 工作台启用子智能体单行摘要（普通会话页 / 悬浮抽屉不渲染） */
     subagentMode?: boolean;
+    /** Q4：当天免费额度用完卡的「用默认模型再问一次」——管理员默认可用且当前不是默认模型时才出 */
+    canUseDefaultModel?: boolean;
+    currentIsDefault?: boolean;
   }>(),
-  { autoLoadDiffs: true, threadBusy: false, subagentMode: false }
+  { autoLoadDiffs: true, threadBusy: false, subagentMode: false, canUseDefaultModel: false, currentIsDefault: false }
 );
 const userStore = useUserStore();
 const scopeTick = ref(0);
@@ -1351,6 +1385,10 @@ const emit = defineEmits<{
   'plan-collapse': [];
   /** WP-E：子智能体摘要行点击 → 宿主打开右栏只读子会话页签 */
   'open-subagent': [runId: string];
+  /** Q4：当天免费额度用完卡「换一个模型」→ 宿主打开输入条模型选择器（只切模型不重发） */
+  'open-model-picker': [];
+  /** Q4：当天免费额度用完卡「用默认模型再问一次」→ 宿主切回默认模型并按原问题重发一次 */
+  'retry-with-default': [text: string];
 }>();
 
 /** 👎问卷三选一（原型 fbpop 固定文案） */
@@ -1893,6 +1931,11 @@ const hasFoot = computed(() => ['done', 'stopped', 'error'].includes(props.turn.
  *  判定与 statText/推荐题/错误卡三处联动：不显示"已完成"、不荐题、给人话+重问出路。
  *  2026-11-11 补丁：error 轮（服务商故障关流，活体实证框架只关流不出 RUN_ERROR）拿到
  *  判因码后也归入——判因卡比「连接已断开」说得清；无码 error 轮维持旧错误卡兜底 */
+const quotaDaily = computed(() => props.turn.issueCode === 'quota_daily');
+/** Q4：默认模型按钮只在「当前模型不是默认」且「默认模型可用」时出现 */
+const showDefaultRerun = computed(
+  () => quotaDaily.value && !!props.canUseDefaultModel && !props.currentIsDefault && !!props.turn.question
+);
 const emptyFail = computed(() => {
   const t = props.turn;
   // Q9：只有思考段的回合不是空回答（过程区有正文可展开，不能标红「没等到回答」）
@@ -1917,7 +1960,9 @@ const issueLine = computed(() =>
     ? `${issueInfo.value.text}。`
     : '模型结束时一个字都没返回（可能中途停住，或服务商返回了空回答）。反复出现就去「AI 模型与钥匙」看该模型的余额和可用状态。'
 );
-const issueAction = computed<'retry' | 'wait' | 'quota' | 'admin' | null>(() => issueInfo.value?.action ?? null);
+const issueAction = computed<'retry' | 'wait' | 'quota' | 'admin' | 'quotaDaily' | null>(
+  () => issueInfo.value?.action ?? null
+);
 const issueAdmin = computed(() => userStore.roles.includes('superadmin'));
 
 /* ---- 来源（2026-11-09 按 ZCode 真源码改口径）：只列"真来源" ----
@@ -2574,11 +2619,12 @@ const statText = computed(() => {
       return turnStateWord('stopped');
     case 'error':
       // 2026-11-11：判因卡接管（拿到服务端码）的断流轮——主词同空回答口径
+      if (quotaDaily.value) return '没等到回答 · 免费次数已用完';
       return emptyFail.value ? '没等到回答' : turnStateWord('error');
     default:
       // 业务批10 #2：空回答轮不再显示"已完成"——模型一个字都没吐，绿色完成态是误导
       if (emptyFail.value) {
-        return '没等到回答';
+        return quotaDaily.value ? '没等到回答 · 免费次数已用完' : '没等到回答';
       }
       // Q1 甲：有耗时才说「已工作 · N 秒」；太快的轮次照 ZCode 说「已处理」
       return (t.durMs || 0) >= 2100 ? turnStateWord('done') : '已处理';
@@ -5554,6 +5600,24 @@ html[data-palette='zcode'] .dcs-turn {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+/* Q4（2026-12-31）：当天免费额度用完专属三行卡——原因 / 为什么等没用 / 出路 */
+.ec-qd {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ec-qd p {
+  margin: 0;
+}
+.ec-qd__wait,
+.ec-qd__way {
+  color: var(--dcs-color-danger);
+  opacity: 0.86;
+}
+.ec-qd .ec-recover:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .ec-quota p {
   margin: 0;
