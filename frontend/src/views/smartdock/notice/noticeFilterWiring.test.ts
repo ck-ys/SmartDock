@@ -18,7 +18,23 @@ describe('我的消息按类型筛选 + 归档兼容（Q6.1 / Q6.3）', () => {
     expect(noticeTypeLabel('WALLET_RECONCILE_MISMATCH')).toBe('[对账]');
     expect(noticeTypeLabel('WALLET_EXHAUSTED')).toBe('[余额]');
     expect(noticeTypeLabel('DAILY_DIGEST')).toBe('[每日摘要]');
+    expect(noticeTypeLabel('CREDIT_BOOST_EXPIRING')).toBe('[加油包到期]');
     expect(noticeTypeLabel('UNKNOWN_CODE')).toBe('[通知]');
+  });
+
+  it('后端 CreditAlertScheduler 发出的每种积分告警类型，前端徽标与筛选都必须认识', () => {
+    const javaSrc = readFileSync(
+      resolve(__dirname, '../../../../../backend/ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/support/CreditAlertScheduler.java'),
+      'utf8'
+    );
+    const types = Array.from(javaSrc.matchAll(/publishCreditAlert\([^,]+,\s*"([A-Z_]+)"/g)).map((m) => m[1]);
+    expect(types.length).toBeGreaterThanOrEqual(6);
+    expect(types).toContain('CREDIT_BOOST_EXPIRING');
+    const filterValues = NOTICE_TYPE_FILTERS.map((o) => o.value);
+    for (const type of types) {
+      expect(noticeTypeLabel(type), `徽标缺 ${type}`).not.toBe('[通知]');
+      expect(filterValues, `筛选缺 ${type}`).toContain(type);
+    }
   });
 
   it('类型筛选下拉选项只显示人话标签，覆盖常见消息类型', () => {

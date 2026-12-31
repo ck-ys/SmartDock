@@ -148,6 +148,20 @@ public class DeploymentService {
     }
 
     /**
+     * 平台管理员统一判据：账号 1 / 部署 owner / Org 形态下的 platform_admin 角色持有人。
+     *
+     * <p>与 {@code SysPermissionServiceImpl#isPlatformAdmin} 同口径；放在这里是因为角色 / 用户服务
+     * 不能反向注入 {@code PermissionService}（它依赖 {@code ISysRoleService}，会成构造环），
+     * 两处新写闸（D17）需要直接复用这一句，避免各写各的判据漂移。</p>
+     */
+    public boolean isPlatformAdmin(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        return LoginHelper.isSuperAdmin(userId) || isDeploymentOwner(userId) || hasPlatformAdminRole(userId);
+    }
+
+    /**
      * 能不能改平台配置（业务模块开关等）。
      * Solo / Shared：只看是不是 owner；Org：平台超管或 platform_admin 角色。租户管理员在这里被挡住。
      */

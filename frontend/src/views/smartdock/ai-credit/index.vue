@@ -47,8 +47,12 @@
         type="warning"
         :closable="false"
         show-icon
-        title="套餐已到期，已停止套餐积分；续费后恢复"
-      />
+      >
+        <template #title>
+          套餐已到期，已停止套餐积分；续费后恢复。
+          {{ fallbackEnabled ? '已开启「自动扣余额」：继续对话按钱包余额计费。' : '想继续使用请自行开启「自动扣余额」（「账户与账单 → 账户总览」）。' }}
+        </template>
+      </el-alert>
 
       <div class="sub-hero">
         <div class="sub-hero__main">
@@ -61,7 +65,10 @@
             <template v-if="subscriptionState === 'active'">
               下次恢复 {{ nextWeekStartText }}（从订阅开始每 7 天）；本周已用 {{ fmt(summary.weeklyUsed) }} 积分
             </template>
-            <template v-else-if="subscriptionState === 'expired'"> 套餐已到期，已停止套餐积分；续费后恢复 </template>
+            <template v-else-if="subscriptionState === 'expired'">
+              套餐已到期，已停止套餐积分；续费后恢复。
+              {{ fallbackEnabled ? '已开启「自动扣余额」，继续对话按钱包余额计费。' : '想继续使用请自行开启「自动扣余额」（「账户与账单 → 账户总览」）。' }}
+            </template>
             <template v-else> 当前按钱包余额计费，积分池不动；订阅套餐后对话先扣套餐积分 </template>
           </div>
         </div>
@@ -86,12 +93,15 @@
           <div class="sub-stat">
             <span class="sub-stat__label">加油包余额</span>
             <strong class="sub-stat__value">{{ summary.subscribed ? fmt(summary.tankBalance) : '已冻结' }}</strong>
-            <span class="sub-stat__hint">{{ summary.subscribed ? '积分 · 一次性 · 不受窗口限制' : '积分不过期，续费后恢复' }}</span>
+            <span class="sub-stat__hint">{{ summary.subscribed ? '一次性 · 12 个月有效 · 不受窗口限制' : '12 个月有效 · 无套餐时冻结' }}</span>
           </div>
         </div>
       </div>
 
-      <div v-if="!summary.subscribed" class="sub-freeze-hint">积分不过期，但需套餐生效后可用（到期冻结、续费恢复）。</div>
+      <div v-if="!summary.subscribed" class="sub-freeze-hint">
+        加油包自购买起 12 个月有效，过期未用失效；当前没有生效套餐，未过期部分暂时冻结，续费后恢复。
+      </div>
+      <div v-if="quotaHint" class="sub-freeze-hint sub-quota-hint">{{ quotaHint }}</div>
       <div v-if="priceNote" class="sub-note-line">
         当前最低生效倍率 <b>{{ formatMultiplier(priceNote.minEffectiveMultiplier) }}</b>
         <template v-if="priceNote.lastAdjustedAt"> · 最近调整 {{ shortDate(priceNote.lastAdjustedAt) }}</template>
@@ -170,7 +180,7 @@
       <template #header>
         <div class="card-head">
           <span>加油包</span>
-          <span class="head-sub">一次性积分，不受周池与 5h 窗口限制；积分不过期</span>
+          <span class="head-sub">一次性积分，不受周池与 5h 窗口限制；自购买起 12 个月有效，过期未用失效</span>
         </div>
       </template>
       <el-alert
@@ -179,7 +189,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="积分不过期，但需套餐生效后可用（到期冻结、续费恢复）"
+        title="加油包自购买起 12 个月有效，过期未用失效；无套餐期间需套餐生效后可用（未过期部分暂时冻结，续费后恢复）"
       />
       <el-empty v-if="!loading && visibleBoostPlans.length === 0" description="暂无可购买的加油包" :image-size="72" />
       <el-row v-else :gutter="16">
@@ -191,7 +201,7 @@
             </div>
             <div class="boost-price">¥{{ formatMoney(p.priceYuan) }}</div>
             <div class="boost-qty">{{ fmt(p.weeklyCredits) }} 积分 · 一次性 · 不受窗口限制</div>
-            <div class="boost-desc">{{ p.description || '积分一次性到账，不受周池与窗口限制；到期冻结、续费恢复' }}</div>
+            <div class="boost-desc">{{ p.description || '积分一次性到账，不受周池与窗口限制；自购买起 12 个月有效，过期未用失效；无套餐期间冻结，续费后恢复未过期部分' }}</div>
             <div class="boost-actions">
               <el-button
                 v-hasPermi="['smartdock:aicredit:subscribe']"
@@ -396,10 +406,10 @@
           </div>
         </div>
         <div v-if="buyDialog.mode === 'boost' && !summary.subscribed" class="buy-warn">
-          当前没有生效套餐：积分不过期，但需套餐生效后可用（到期冻结、续费恢复）。
+          当前没有生效套餐：加油包自购买起 12 个月有效，过期未用失效；未过期部分暂时冻结，续费后恢复。
         </div>
         <div class="buy-rules">
-          规则：到期即停；同档续费顺延（保留原周池起算日）；加油包积分不过期，到期冻结、续费恢复；套餐积分按消费时生效倍率扣，不锁购买时倍率。
+          规则：到期即停；同档续费顺延（保留原周池起算日）；加油包自购买起 12 个月有效，过期未用失效；无套餐期间冻结，续费后恢复未过期部分；套餐周额度每 7 天清零；套餐积分按消费时生效倍率扣，不锁购买时倍率。
         </div>
       </div>
       <template #footer>
@@ -483,14 +493,16 @@ export function planTotalCredits(plan: PlanCreditLike): number {
   return Number(plan.weeklyCredits || 0) * Number(plan.durationWeeks || 0);
 }
 
-/** 按量折扣：priceYuan × 100 ÷ totalCredits；1.00 及以上显示「按量原价」 */
+/** 按量折扣：priceYuan × 100 ÷ totalCredits 得折扣比例；1.00 及以上显示「按量原价」，否则写「9.1 折（91%）」 */
 export function planDiscountLabel(priceYuan: number, totalCredits: number): string {
   const price = Number(priceYuan);
   const credits = Number(totalCredits);
   if (!Number.isFinite(price) || !Number.isFinite(credits) || price < 0 || credits <= 0) return '--';
-  const zhe = Math.round(((price * 100) / credits) * 100);
-  if (zhe >= 100) return '按量原价';
-  return `${zhe} 折`;
+  const ratio = (price * 100) / credits;
+  const percent = Math.round(ratio * 100);
+  if (percent >= 100) return '按量原价';
+  const zhe = (ratio * 10).toFixed(1).replace(/\.0$/, '');
+  return `${zhe} 折（${percent}%）`;
 }
 
 /** 金额格式：固定两位小数；空值显示 -- 不编 0 */
@@ -528,6 +540,27 @@ export function resolveSubscriptionState(subscribed: boolean, expiredFlag?: bool
   return 'none';
 }
 
+/**
+ * 额度用尽提示（Q1）：周池 / 5h 窗口用完，与「套餐到期」分开写。
+ * 只说明额度状态与可选出口，不默认转钱包——是否扣钱包由「自动扣余额」开关决定。
+ */
+export function quotaExhaustedHint(
+  weeklyUsed: number,
+  weeklyCap: number,
+  windowUsed: number,
+  windowCap: number,
+  fallbackEnabled: boolean
+): string {
+  const parts: string[] = [];
+  if (Number(weeklyCap) > 0 && Number(weeklyUsed) >= Number(weeklyCap)) parts.push('本周周池已用完（每 7 天恢复）');
+  if (Number(windowCap) > 0 && Number(windowUsed) >= Number(windowCap)) parts.push('5h 窗口额度已用完（窗口会滑动回补）');
+  if (parts.length === 0) return '';
+  const tail = fallbackEnabled
+    ? '加油包不受窗口限制，有余额可继续使用；已开启「自动扣余额」，加油包也不够时从钱包余额扣费。'
+    : '加油包不受窗口限制，有余额可继续使用；未开启「自动扣余额」时，用完会暂停到下次恢复。';
+  return `${parts.join('；')}。这是额度用完，不是套餐到期。${tail}`;
+}
+
 /** 日期时间展示：yyyy-MM-dd HH:mm */
 export function formatDateTime(value?: string | null): string {
   if (!value) return '--';
@@ -542,8 +575,8 @@ const DEFAULT_CUSTOMER_RULES = [
   '1 积分 = ¥0.01（1 分钱）',
   '积分价按当前生效倍率折算，客户只需要看生效倍率',
   '套餐折扣与倍率无关；套餐积分按消费时生效倍率扣，不锁购买时倍率',
-  '套餐到期即停；同档续费原地顺延（保留原周池起算日）',
-  '加油包积分不过期，仅套餐期内可用（到期冻结、续费恢复）'
+  '套餐到期即停止套餐积分，续费后恢复；想继续使用请自行开启「自动扣余额」',
+  '加油包自购买起 12 个月有效，过期未用失效；无套餐期间冻结，续费后恢复未过期部分；套餐周额度每 7 天清零'
 ];
 
 /** 客户侧规则小字：过滤内部口径词；后端未给规则时用默认规则兜底 */
@@ -707,6 +740,13 @@ const nextWeekStartText = computed(() => {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
 });
 
+/** Q1：额度用尽提示（周池 / 5h 窗口），与「套餐到期」分开显示 */
+const quotaHint = computed(() =>
+  summary.value.subscribed
+    ? quotaExhaustedHint(summary.value.weeklyUsed, summary.value.weeklyCap, summary.value.windowUsed, summary.value.windowCap, fallbackEnabled.value)
+    : ''
+);
+
 const headerMetrics = computed(() => [
   {
     label: '订阅状态',
@@ -715,7 +755,9 @@ const headerMetrics = computed(() => [
       subscriptionState.value === 'active'
         ? `有效期至 ${shortDate(summary.value.endTime)}`
         : subscriptionState.value === 'expired'
-          ? '套餐已到期，续费后恢复'
+          ? fallbackEnabled.value
+            ? '已到期：继续对话按钱包余额计费（自动扣余额已开启）'
+            : '已到期：续费后恢复，或自行开启「自动扣余额」'
           : '助手对话按钱包余额计费',
     tone: (subscriptionState.value === 'active' ? 'success' : subscriptionState.value === 'expired' ? 'warning' : 'neutral') as
       | 'success'

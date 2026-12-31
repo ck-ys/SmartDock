@@ -21,7 +21,7 @@ public final class ModuleRegistry {
     private static final List<ModuleDef> ORDERED = List.of(
         new ModuleDef(ModuleKeys.PROFILE, "画像", "用户画像、分群、评分模型与行为分析",
             List.of(), List.of(ModuleKeys.MISSION), "/insight/profile"),
-        new ModuleDef(ModuleKeys.BILLING, "计费", "钱包、充值订单、积分套餐与服务费规则",
+        new ModuleDef(ModuleKeys.BILLING, "计费", "钱包、充值订单、套餐与加油包、服务费规则",
             List.of(), List.of(ModuleKeys.MISSION), "/tenant/account-billing"),
         new ModuleDef(ModuleKeys.RISK, "风控", "风险事件、规则、白名单与自动处置",
             List.of(), List.of(ModuleKeys.PROFILE), "/risk/dashboard"),

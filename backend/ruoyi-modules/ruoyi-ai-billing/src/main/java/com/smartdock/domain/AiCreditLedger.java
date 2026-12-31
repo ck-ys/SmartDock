@@ -57,6 +57,12 @@ public class AiCreditLedger implements Serializable {
     private Date createTime;
 
     /**
+     * 2026-12-31 定价优化 Q4：加油包批次到期时间——仅 BOOST 行有值（发放时间 + 12 个月），
+     * 其余行恒 NULL；历史 BOOST 行 NULL 视为不过期（兼容 WS6 迁移回填前窗口）。
+     */
+    private Date expiresAt;
+
+    /**
      * 额度三级管控批（Q17=1）：<b>快照</b>——结算时用的模型名。
      * 改倍率 / 换模型后旧流水这三个数一个字不动（板上验收：两笔都能解释）。
      * 历史行为 NULL，不追填（当时的倍率已无从考证，编一个数就是假账）。

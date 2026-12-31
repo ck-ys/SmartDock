@@ -385,7 +385,7 @@ const SERVICE_CODE_TEXT: Record<string, string> = {
   AI_SCORE_RULE_RECOMMEND: '评分规则推荐',
   AI_PROFILE_EMBEDDING: '向量化',
   ADMIN_GIFT: '开户赠送',
-  AI_CREDIT_SUBSCRIBE: '积分套餐订阅扣款',
+  AI_CREDIT_SUBSCRIBE: '套餐与加油包订阅扣款',
   AI_CREDIT_BOOST: '加油包购买'
 };
 const serviceCodeLabel = (code?: string | null) => (code ? SERVICE_CODE_TEXT[code] || code : '--');

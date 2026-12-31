@@ -230,9 +230,10 @@
                       </span>
                     </el-tooltip>
                   </div>
-                  <!-- 2026-12-17 模型倍率板 Q2-1：厂商倍率（每租户每厂商一个值，多把钥匙共用；只展示不改扣费） -->
+                  <!-- 2026-12-17 模型倍率板 Q2-1：展示用倍率（每租户每厂商一个值，多把钥匙共用）
+                       2026-12-31 定价优化批 D15：旧框与定价中心同名易混，改名并写清不参与扣费 -->
                   <div v-if="activeGroupKeysTenantId" class="vc-head-rate">
-                    <span class="vc-bal-label">厂商倍率</span>
+                    <span class="vc-bal-label">展示用倍率（不参与扣费）</span>
                     <el-input-number
                       v-model="providerRateValue"
                       :min="0.01"
@@ -243,7 +244,7 @@
                       controls-position="right"
                       :disabled="!canEditProviderRate || providerRateLoading"
                       style="width: 112px"
-                      aria-label="厂商倍率"
+                      aria-label="展示用倍率（不参与扣费）"
                     />
                     <el-button
                       v-if="canEditProviderRate"
@@ -257,7 +258,7 @@
                     <span
                       class="vc-rate-tip"
                       :title="activeGroupTenants.length > 1 ? '该厂商组含多个单位，倍率按当前选中单位保存' : ''"
-                      >最终倍率 = 厂商倍率 × 模型倍率 · 多把钥匙共用 · 只展示，不改扣费</span
+                      >仅作展示，实际扣费按定价中心的三层倍率只取一层 · 多把钥匙共用</span
                     >
                   </div>
                 </div>
@@ -335,7 +336,7 @@
                           <span class="vc-model-title">{{ row.modelName }}</span>
                         </el-tooltip>
                         <span class="ui-pill ui-pill--muted">{{ formatContext(row.contextWindow) }} 上下文</span>
-                        <el-tooltip :content="(priceText(row) || '价格未设置') + ' · 最终倍率 ' + formatFinalMultiplier(row)" placement="top">
+                        <el-tooltip :content="(priceText(row) || '价格未设置') + ' · 展示倍率 ' + formatFinalMultiplier(row)" placement="top">
                           <span class="ui-pill" :class="row.free === true ? 'ui-pill--pos' : 'ui-pill--muted'">{{
                             row.free === true ? '免费' : '按量'
                           }}</span>
@@ -3570,9 +3571,10 @@ const goProviderKeys = async () => {
   await reloadKeysView();
 };
 
-/* ===== 2026-12-17 模型倍率板 Q2-1：厂商倍率（厂商详情头部） =====
+/* ===== 2026-12-17 模型倍率板 Q2-1：展示用倍率（厂商详情头部） =====
  * 每租户每厂商一个值，多把钥匙共用；读取/保存都走 (activeGroupKeysTenantId, activeGroup.provider)。
- * 保存后重拉列表，模型卡最终倍率随之更新；本批只展示，不改钱包/积分实际扣费。 */
+ * 2026-12-31 定价优化批 D15：与定价中心同名易混，改名「展示用倍率（不参与扣费）」；
+ * 保存后重拉列表，模型卡最终倍率随之更新；本值只作展示，不改钱包/积分实际扣费（实际扣费按定价中心三层倍率只取一层）。 */
 const providerRateValue = ref(1);
 const providerRateLoading = ref(false);
 const providerRateSaving = ref(false);
@@ -3613,13 +3615,13 @@ async function onSaveProviderRate() {
   }
   const value = Number(providerRateValue.value);
   if (!Number.isFinite(value) || value < 0.01 || value > 100) {
-    proxy?.$modal.msgError('厂商倍率须在 0.01 到 100 之间');
+    proxy?.$modal.msgError('展示用倍率须在 0.01 到 100 之间');
     return;
   }
   providerRateSaving.value = true;
   try {
     await saveAiProviderRate({ tenantId: tid, provider: g.provider, providerMultiplier: value });
-    proxy?.$modal.msgSuccess('厂商倍率已保存（只影响展示倍率，不改实际扣费）');
+    proxy?.$modal.msgSuccess('展示用倍率已保存（不参与扣费）');
     await loadProviderRate();
     await getList();
   } catch (e) {
@@ -3630,15 +3632,15 @@ async function onSaveProviderRate() {
 }
 function rateTip(row: AiConfigVO) {
   if (row.free === true) {
-    return '免费档：最终倍率固定 0.00x（只展示，不改扣费）';
+    return '免费档：展示用倍率固定 0.00x（不参与扣费）';
   }
   if (row.costKnown === false || row.finalMultiplier == null) {
     return '缺 CNY 价目，算不出倍率（界面显示 —，不编 0）；去价格目录补价后自动恢复';
   }
   if (row.rateUnderflow === true) {
-    return '正成本但倍率低于 0.01（界面显示 <0.01x，与免费档 0.00x 区分；只展示，不改扣费）';
+    return '正成本但倍率低于 0.01（界面显示 <0.01x，与免费档 0.00x 区分；不参与扣费）';
   }
-  return `最终倍率 = 厂商倍率 ${Number(row.providerMultiplier ?? 1).toFixed(2)} × 模型倍率 ${Number(row.modelMultiplier ?? 0).toFixed(2)}（只展示，不改扣费）`;
+  return `展示用倍率 ${Number(row.providerMultiplier ?? 1).toFixed(2)} × 模型倍率 ${Number(row.modelMultiplier ?? 0).toFixed(2)}（仅作展示，实际扣费按定价中心的三层倍率只取一层）`;
 }
 watch(
   [() => activeGroup.value?.provider, activeGroupKeysTenantId],

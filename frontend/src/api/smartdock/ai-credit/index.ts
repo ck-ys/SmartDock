@@ -98,28 +98,6 @@ export interface MyCreditData {
   recent: CreditLedgerVO[];
 }
 
-/** 套餐编辑/新增 BO（业务批8 Q4：任何参数可改；id 空=新增） */
-export interface CreditPlanSaveBO {
-  id?: number;
-  planCode: string;
-  kind: 'SUBSCRIBE' | 'BOOST';
-  planName: string;
-  priceYuan: number;
-  weeklyCredits: number;
-  windowCredits?: number;
-  windowHours?: number;
-  durationWeeks?: number;
-  websearchLimitPerUserDaily?: number;
-  /** 额度三级管控批（Q18=1）：每人每日建议积分上限；0/null=没建议 */
-  suggestedDailyCreditPerUser?: number | null;
-  description?: string;
-  totalCredits?: number | null;
-  /** 定价中心批：套餐利润 0–20% 需确认（旧调用不传，保持兼容） */
-  confirmLowMargin?: boolean;
-  /** 定价中心批：已有在订租户时修改条款需确认（旧调用不传，保持兼容） */
-  confirmExistingSubscribers?: boolean;
-}
-
 export const getCreditPlans = (): AxiosPromise<CreditPlansData> => request({ url: `${BASE}/plans`, method: 'get' });
 
 /** 客户页价格说明：厂商倍率行（不含成本 / 利润字段） */
@@ -194,12 +172,6 @@ export const getWalletFallback = (): AxiosPromise<WalletFallbackState> => reques
 
 export const setWalletFallback = (enabled: boolean) => request({ url: `${BASE}/wallet-fallback`, method: 'post', params: { enabled } });
 
-/** 业务批8 Q4：套餐新增/编辑（任何参数可改，仅超管权限） */
-export const saveCreditPlan = (data: CreditPlanSaveBO) => request({ url: `${BASE}/plan/save`, method: 'post', data });
-
-export const changeCreditPlanStatus = (id: number, enabled: '0' | '1') =>
-  request({ url: `${BASE}/plan/change-status`, method: 'post', params: { id, enabled } });
-
 /** 业务批7 Q4：流水真分页（bizType/时间范围可选；返回 TableDataInfo 形态 {rows,total}）
  *  业务批8 Q6 双视角：onlyMine=只看本人消耗；userId=按人筛选（全景视角）；行带 operatorName */
 export const listCreditLedger = (params?: {
@@ -256,9 +228,5 @@ export const getModelRates = (): AxiosPromise<ModelRateBundle> => request({ url:
 /** 修改平台标准轮成本（仅平台管理员；范围 0.0001–1000 元/轮） */
 export const updateStandardRoundCost = (standardRoundCost: number) =>
   request({ url: `${BASE}/standard-round-cost`, method: 'post', data: { standardRoundCost } });
-
-/** Q13=1：改某个模型的手工系数（不传 = 恢复自动） */
-export const updateModelMultiplier = (configId: number, multiplier?: number | null) =>
-  request({ url: `${BASE}/model-rates/multiplier`, method: 'post', params: { configId, multiplier } });
 
 export const getMyCreditSummary = (): AxiosPromise<MyCreditData> => request({ url: `${BASE}/my-summary`, method: 'get' });

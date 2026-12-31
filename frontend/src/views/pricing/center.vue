@@ -17,8 +17,16 @@
       </template>
     </OperationsPageHeader>
 
+    <!-- 无权限态（后端 403 或平台管理员标记为 false）：说明页，不弹原始错误 toast -->
+    <el-card v-if="forbidden" shadow="never" class="pricing-card">
+      <div class="ui-empty">
+        <p class="ui-empty__title">仅平台管理员可使用定价中心</p>
+        <p class="ui-empty__hint">当前账号没有平台管理员权限，无法查看与调整倍率、成本价与套餐</p>
+      </div>
+    </el-card>
+
     <!-- 失败态：请求层已提示，页面给重试入口 -->
-    <div v-if="loadError" class="pricing-state">
+    <div v-else-if="loadError" class="pricing-state">
       <el-alert type="error" :closable="false" show-icon :title="loadErrorTitle" />
       <el-button class="pricing-state__btn" @click="reloadAll">重试</el-button>
     </div>
@@ -32,15 +40,44 @@
       </div>
     </el-card>
 
-    <!-- 无权限态（后端 403 或平台管理员标记为 false） -->
-    <el-card v-else-if="overview.platformAdmin === false" shadow="never" class="pricing-card">
-      <div class="ui-empty">
-        <p class="ui-empty__title">仅平台管理员可使用定价中心</p>
-        <p class="ui-empty__hint">当前账号没有平台管理员权限，无法查看与调整倍率、成本价与套餐</p>
-      </div>
-    </el-card>
-
     <div v-else v-loading="loading" class="pricing-body">
+      <!-- D18：顶部可操作体检条（无问题不渲染） -->
+      <div v-if="healthIssues.length" class="health-bar">
+        <div v-for="issue in healthIssues" :key="issue.key" class="health-row">
+          <span class="ui-pill" :class="issue.badgeClass">{{ issue.badge }}</span>
+          <span class="health-text">{{ issue.text }}</span>
+          <el-button size="small" plain @click="onHealthAction(issue.key)">{{ issue.actionLabel }}</el-button>
+        </div>
+      </div>
+
+      <!-- D01：保存结果常驻可关警告条（0 生效 / 失败 / 有跳过项） -->
+      <div v-if="saveBanner" class="bar save-banner" :class="saveBanner.tone === 'danger' ? 'bar--danger' : 'bar--warn'">
+        <div class="save-banner-head">
+          <span class="bar-title">{{ saveBanner.title }}</span>
+          <el-button link size="small" @click="saveBanner = null">关闭</el-button>
+        </div>
+        <ul v-if="saveBanner.items.length" class="bar-list">
+          <li v-for="(line, idx) in saveBanner.items" :key="idx">{{ line }}</li>
+        </ul>
+      </div>
+
+      <!-- Q3：publish 被拦截时的缺失清单 + 去补成本 -->
+      <div v-if="publishBlocked" class="bar bar--danger save-banner">
+        <div class="save-banner-head">
+          <span class="bar-title">{{ publishBlockedTitle }}</span>
+          <el-button link size="small" @click="publishBlocked = null">关闭</el-button>
+        </div>
+        <ul v-if="publishBlocked.missingCosts.length" class="bar-list">
+          <li v-for="m in publishBlocked.missingCosts" :key="`${m.provider}/${m.modelName}`">{{ m.provider }} / {{ m.modelName }}</li>
+        </ul>
+        <ul v-if="publishBlocked.reasons.length" class="bar-list">
+          <li v-for="(item, idx) in publishBlocked.reasons" :key="`reason-${idx}`">{{ item }}</li>
+        </ul>
+        <div class="publish-blocked-actions">
+          <el-button v-hasPermi="['smartdock:pricing:manage']" type="primary" size="small" @click="goFixCosts">去补成本</el-button>
+        </div>
+      </div>
+
       <!-- 顶部设置条 -->
       <el-card shadow="never" class="pricing-card">
         <div class="settings-bar">
@@ -48,7 +85,7 @@
             <label class="settings-label" for="pricing-default-k">默认倍率 K</label>
             <el-input
               id="pricing-default-k"
-              v-model="defaultDraft"
+              v-model="defaultDisplay"
               class="settings-k-input"
               placeholder="1.67"
               :disabled="!canManage"
@@ -71,7 +108,7 @@
         </p>
 
         <!-- 待生效预约列表 -->
-        <div v-if="overview.pendingChanges && overview.pendingChanges.length" class="pending-block">
+        <div v-if="overview.pendingChanges && overview.pendingChanges.length" id="pricing-pending-block" class="pending-block">
           <div class="pending-title">待生效预约（{{ overview.pendingChanges.length }}）</div>
           <div class="pending-list">
             <div
@@ -99,7 +136,7 @@
       </el-card>
 
       <!-- 模型价格：按厂商分组 -->
-      <el-card shadow="never" class="pricing-card">
+      <el-card id="pricing-models-card" shadow="never" class="pricing-card">
         <template #header>
           <div class="card-head">
             <div class="card-head__text">
@@ -188,6 +225,17 @@
                       >
                         改成本价
                       </el-button>
+                      <el-button
+                        v-if="!isFreeCost(m.cost)"
+                        v-hasPermi="['smartdock:pricing:manage']"
+                        link
+                        type="primary"
+                        size="small"
+                        :loading="markFreeKey === modelKey(g.provider, m.modelName)"
+                        @click="onMarkFree(g, m)"
+                      >
+                        标记免费（成本 0）
+                      </el-button>
                     </div>
                   </div>
                   <div class="model-cell model-mult">
@@ -230,7 +278,7 @@
       </el-card>
 
       <!-- 套餐区 -->
-      <el-card shadow="never" class="pricing-card">
+      <el-card id="pricing-plans-card" shadow="never" class="pricing-card">
         <template #header>
           <div class="card-head">
             <div class="card-head__text">
@@ -356,6 +404,72 @@
         <span class="preview-label">参考价（CNY / 百万 token）</span>
         <span class="cost-ref-val">{{ costDialog.referenceCost ? formatCostTriple(costDialog.referenceCost) : '无参考价' }}</span>
         <el-button v-if="costDialog.referenceCost" size="small" plain @click="adoptReferenceCost">采用参考价</el-button>
+      </div>
+
+      <!-- D02：批量粘贴成本入口 -->
+      <div class="batch-block">
+        <div class="batch-head">
+          <span class="preview-label">批量粘贴</span>
+          <span class="batch-hint">每行一个：provider/model=输入,缓存读,输出 或 provider/model=free</span>
+          <el-button size="small" plain @click="toggleBatchPaste">{{ costDialog.batchOpen ? '收起批量粘贴' : '批量粘贴' }}</el-button>
+        </div>
+        <div v-if="costDialog.batchOpen" class="batch-body">
+          <el-input
+            v-model="costDialog.batchText"
+            type="textarea"
+            :rows="5"
+            class="batch-textarea"
+            aria-label="批量粘贴成本"
+            placeholder="MAGPIE/auto/deepseek-v4.1-flash=3,0.3,12&#10;OPENROUTER/openrouter/free=free&#10;空行与 # 开头行忽略"
+          />
+          <div v-if="batchRows.length" class="batch-scroll">
+            <div class="batch-cols">
+              <span>行号</span>
+              <span>厂商</span>
+              <span>模型</span>
+              <span>输入</span>
+              <span>缓存读</span>
+              <span>输出</span>
+              <span>是否免费</span>
+            </div>
+            <div
+              v-for="row in batchRows"
+              :key="row.line"
+              class="batch-row"
+              :class="{ 'batch-row--error': !!row.error }"
+            >
+              <template v-if="!row.error">
+                <span>{{ row.line }}</span>
+                <span>{{ row.provider }}</span>
+                <span class="batch-model" :title="row.modelName">{{ row.modelName }}</span>
+                <span>{{ formatCostSmart(row.input) }}</span>
+                <span>{{ formatCostSmart(row.cachedInput) }}</span>
+                <span>{{ formatCostSmart(row.output) }}</span>
+                <span>{{ row.free ? '免费' : '否' }}</span>
+              </template>
+              <template v-else>
+                <span>{{ row.line }}</span>
+                <span class="batch-error">第 {{ row.line }} 行：{{ row.error }}</span>
+              </template>
+            </div>
+          </div>
+          <p v-else class="batch-note">粘贴后在此预览解析结果（行号 / 厂商 / 模型 / 输入·缓存读·输出 / 是否免费），错行标红指到行号。</p>
+          <div v-if="costDialog.batchError" class="bar bar--danger">{{ costDialog.batchError }}</div>
+          <div class="batch-actions">
+            <span class="batch-stats">
+              有效 {{ batchValidCount }} 项{{ batchErrorCount ? `，错误 ${batchErrorCount} 行` : '' }}
+            </span>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="costDialog.batchImporting"
+              :disabled="!batchCanImport"
+              @click="onBatchImport"
+            >
+              确认导入（{{ batchValidCount }} 项）
+            </el-button>
+          </div>
+        </div>
       </div>
 
       <div class="cost-grid">
@@ -678,7 +792,14 @@
  * 三层倍率只取一层、积分价 ROUND_HALF_UP、套餐折扣与双利润、金额/时间格式化、草稿校验、订阅等效成本。
  * 放在普通 <script> 块导出，供 vitest 直接单测；页面交互在下方 <script setup>。
  */
-import type { EffectiveFrom, PricingCostVo, PricingCreditPriceVo, PricingProviderVo, ProfitLevel } from '@/api/pricing/center';
+import type {
+  EffectiveFrom,
+  PricingCenterOverviewVo as PricingOverviewData,
+  PricingCostVo,
+  PricingCreditPriceVo,
+  PricingProviderVo,
+  ProfitLevel
+} from '@/api/pricing/center';
 
 export interface PlanTemplate {
   planCode: string;
@@ -743,7 +864,11 @@ export function formatDiscountRatio(ratio: number | string | null | undefined): 
   const r = ratio == null || ratio === '' ? NaN : Number(ratio);
   if (!Number.isFinite(r) || r <= 0) return '—';
   if (Math.abs(r - 1) < 0.0005) return '按量原价';
-  if (r < 1) return `${Math.round(r * 100)} 折`;
+  if (r < 1) {
+    // 2026-12-31 D04：按量折扣小于原价时显示「9.1 折（91%）」，不再把百分比误当成折数
+    const zhe = (r * 10).toFixed(1).replace(/\.0$/, '');
+    return `${zhe} 折（${Math.round(r * 100)}%）`;
+  }
   return `按量 ${r.toFixed(2)} 倍`;
 }
 
@@ -1019,10 +1144,351 @@ export function providerHasCustom(provider: PricingProviderVo, pending: Array<{ 
   if (provider.models.some((m) => m.configured || m.modelMultiplier != null || m.costSource === 'CUSTOM')) return true;
   return pending.some((p) => p.provider === provider.provider);
 }
+
+/* ---------------- 2026-12-31 定价优化（D01/D02/D04/D05/D12/D18/Q3）纯函数 ---------------- */
+
+/** D05：倍率原始串（保留后端精度，如 1.666667）；显示层才用 formatMultiplier 保留两位 */
+export function rawMultiplierText(value: number | string | null | undefined): string {
+  if (value == null) return '';
+  return String(value).trim();
+}
+
+export interface BatchCostRow {
+  /** 原始文本行号（从 1 开始） */
+  line: number;
+  raw: string;
+  provider: string;
+  modelName: string;
+  input: number;
+  cachedInput: number;
+  output: number;
+  free: boolean;
+  /** 非空 = 该行有错，不参与导入 */
+  error: string;
+}
+
+const BATCH_COST_FORMAT = '格式应为 provider/model=输入,缓存读,输出 或 provider/model=free';
+
+/**
+ * D02：解析批量粘贴的成本文本。
+ * 每行 `provider/model=输入,缓存读,输出` 或 `provider/model=free`；空行与 # 开头行忽略。
+ * 错误行保留原始行号与原因，供预览表标红定位。
+ */
+export function parseBatchCostText(text: string | null | undefined): BatchCostRow[] {
+  const source = String(text ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+  const lines = source.split('\n');
+  const rows: BatchCostRow[] = [];
+  const seen = new Map<string, number>();
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const line = i + 1;
+    const base: BatchCostRow = {
+      line,
+      raw: trimmed,
+      provider: '',
+      modelName: '',
+      input: 0,
+      cachedInput: 0,
+      output: 0,
+      free: false,
+      error: ''
+    };
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) {
+      rows.push({ ...base, error: BATCH_COST_FORMAT });
+      continue;
+    }
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim();
+    const slash = key.indexOf('/');
+    const provider = slash > 0 ? key.slice(0, slash).trim() : '';
+    const modelName = slash > 0 ? key.slice(slash + 1).trim() : '';
+    if (!provider || !modelName) {
+      rows.push({ ...base, error: `缺少厂商或模型名：${BATCH_COST_FORMAT}` });
+      continue;
+    }
+    const row: BatchCostRow = { ...base, provider, modelName };
+    if (val.toLowerCase() === 'free') {
+      row.free = true;
+    } else {
+      const parts = val
+        .replace(/，/g, ',')
+        .split(',')
+        .map((p) => p.trim());
+      if (parts.length !== 3 || parts.some((p) => p === '')) {
+        rows.push({ ...row, error: '成本应为 3 个非负数字（输入,缓存读,输出）' });
+        continue;
+      }
+      const nums = parts.map((p) => Number(p));
+      if (nums.some((n) => !Number.isFinite(n) || n < 0)) {
+        rows.push({ ...row, error: '成本必须为非负数字（输入,缓存读,输出）' });
+        continue;
+      }
+      row.input = nums[0];
+      row.cachedInput = nums[1];
+      row.output = nums[2];
+      row.free = nums.every((n) => n === 0);
+    }
+    const dupKey = `${row.provider.toUpperCase()}/${row.modelName}`;
+    const prevLine = seen.get(dupKey);
+    if (prevLine != null) {
+      rows.push({ ...row, error: `与第 ${prevLine} 行重复` });
+      continue;
+    }
+    seen.set(dupKey, line);
+    rows.push(row);
+  }
+  return rows;
+}
+
+export interface MissingCostItem {
+  provider: string;
+  modelName: string;
+}
+
+export function isEnabledFlag(enabled: string | boolean | null | undefined): boolean {
+  return enabled === '1' || enabled === true;
+}
+
+/** 在用模型（当前租户已配置）缺成本清单：configured=true 且生效成本为空 */
+export function collectMissingCosts(overview: PricingOverviewData | null | undefined): MissingCostItem[] {
+  if (!overview) return [];
+  const out: MissingCostItem[] = [];
+  for (const p of overview.providers || []) {
+    for (const m of p.models || []) {
+      if (m.configured && !m.cost) out.push({ provider: p.provider, modelName: m.modelName });
+    }
+  }
+  return out;
+}
+
+export interface PricingHealthIssue {
+  key: 'sellable-plans' | 'missing-costs' | 'pending-changes';
+  badge: string;
+  badgeClass: string;
+  text: string;
+  actionLabel: string;
+}
+
+/** D18：顶部体检条可操作项——无问题返回空数组（页面不渲染） */
+export function buildHealthIssues(overview: PricingOverviewData | null | undefined): PricingHealthIssue[] {
+  if (!overview) return [];
+  const issues: PricingHealthIssue[] = [];
+  const sellable = (overview.plans || []).filter((p) => p.kind === 'SUBSCRIBE' && isEnabledFlag(p.enabled));
+  if (sellable.length === 0) {
+    issues.push({
+      key: 'sellable-plans',
+      badge: '待配置',
+      badgeClass: 'ui-pill--warn',
+      text: '可售订阅数为 0：当前没有在售的订阅套餐，租户无法购买套餐',
+      actionLabel: '去套餐区'
+    });
+  }
+  const missing = collectMissingCosts(overview);
+  if (missing.length > 0) {
+    issues.push({
+      key: 'missing-costs',
+      badge: '待补成本',
+      badgeClass: 'ui-pill--warn',
+      text: `在用模型缺成本 ${missing.length} 个：改倍率不会生效，补齐成本或标记免费后才能发布`,
+      actionLabel: '去补成本'
+    });
+  }
+  const pending = (overview.pendingChanges || []).length;
+  if (pending > 0) {
+    issues.push({
+      key: 'pending-changes',
+      badge: '预约中',
+      badgeClass: 'ui-pill--muted',
+      text: `存在待处理预约 ${pending} 条：到点自动生效，可查看或取消`,
+      actionLabel: '查看预约'
+    });
+  }
+  return issues;
+}
+
+export interface PublishBlockedSource {
+  blocked?: boolean | null;
+  blockedReasons?: string[] | null;
+  missingCosts?: MissingCostItem[] | null;
+}
+
+export interface PublishBlockedView {
+  blocked: boolean;
+  reasons: string[];
+  missingCosts: MissingCostItem[];
+}
+
+/** Q3：publish 返回 blocked=true 的缺失清单；响应没带 missingCosts 时用 overview 已知缺成本清单回退 */
+export function buildPublishBlockedView(
+  result: PublishBlockedSource | null | undefined,
+  fallbackMissing: MissingCostItem[] = []
+): PublishBlockedView {
+  if (!result || result.blocked !== true) return { blocked: false, reasons: [], missingCosts: [] };
+  const reasons = (result.blockedReasons || []).map((r) => String(r ?? '').trim()).filter(Boolean);
+  const fromResp = (result.missingCosts || [])
+    .filter((m) => m && String(m.provider ?? '').trim() !== '' && String(m.modelName ?? '').trim() !== '')
+    .map((m) => ({ provider: String(m.provider).trim(), modelName: String(m.modelName).trim() }));
+  return { blocked: true, reasons, missingCosts: fromResp.length ? fromResp : fallbackMissing };
+}
+
+/**
+ * Q3 保存前预检：预检请求失败（result=null）时按 overview 已知缺成本清单回退阻断，
+ * 避免预检接口异常时把缺成本的倍率调整放行；旧后端无 blocked 字段（result 非空但没 blocked）不误拦。
+ */
+export function buildPrecheckBlockedView(
+  result: PublishBlockedSource | null | undefined,
+  fallbackMissing: MissingCostItem[] = []
+): PublishBlockedView {
+  const view = buildPublishBlockedView(result, fallbackMissing);
+  if (view.blocked) return view;
+  if (!result && fallbackMissing.length) {
+    return { blocked: true, reasons: [], missingCosts: fallbackMissing };
+  }
+  return view;
+}
+
+export interface SaveFeedbackInput {
+  scheduled?: boolean;
+  effectiveAt?: string | null;
+  tenants?: number;
+  updated?: number;
+  skipped?: number;
+  failed?: number;
+  warnings?: string[];
+  missingCosts?: MissingCostItem[];
+}
+
+export interface SaveFeedback {
+  successMessage: string | null;
+  banner: { tone: 'warn' | 'danger'; title: string; items: string[] } | null;
+}
+
+/** D01：只有真正 updated>0 且 failed=0 才给绿色成功；0 生效 / 失败 / 有跳过项走常驻可关警告条 */
+export function buildSaveFeedback(input: SaveFeedbackInput): SaveFeedback {
+  if (input.scheduled) {
+    return { successMessage: `已预约生效（${formatDateTime(input.effectiveAt)}）`, banner: null };
+  }
+  const tenants = Number(input.tenants || 0);
+  const updated = Number(input.updated || 0);
+  const skipped = Number(input.skipped || 0);
+  const failed = Number(input.failed || 0);
+  const warnings = (input.warnings || []).map((w) => String(w ?? '').trim()).filter(Boolean);
+  const missingItems = (input.missingCosts || []).map((m) => `${m.provider} / ${m.modelName} 缺少成本价`);
+  const items = Array.from(new Set([...warnings, ...missingItems]));
+  if (failed > 0) {
+    return {
+      successMessage: null,
+      banner: {
+        tone: 'danger',
+        title: `配置已保存，但有 ${failed} 个租户重算失败（更新 ${updated} 项，跳过 ${skipped} 项）`,
+        items: items.length ? items : [`${failed} 个租户重算失败，请稍后重试或排查日志`]
+      }
+    };
+  }
+  if (updated <= 0) {
+    return {
+      successMessage: null,
+      banner: {
+        tone: 'warn',
+        title: `配置已保存，但没有模型改价生效：重算 ${tenants} 个租户，更新 0 项${skipped ? `，跳过 ${skipped} 项` : ''}`,
+        items: items.length ? items : skipped ? [`跳过 ${skipped} 项（缺成本价或未定价）`] : []
+      }
+    };
+  }
+  const successMessage = `已保存并发布：重算 ${tenants} 个租户，更新 ${updated} 项${skipped ? `，跳过 ${skipped} 项` : ''}`;
+  if (skipped > 0 || items.length) {
+    return {
+      successMessage,
+      banner: { tone: 'warn', title: `部分项已跳过（${skipped} 项），未生效项请补齐成本或标记免费`, items }
+    };
+  }
+  return { successMessage, banner: null };
+}
+
+export interface RecomputeLike {
+  tenants?: number;
+  updated?: number;
+  skipped?: number;
+  failed?: number;
+  failedTenants?: string[];
+  warnings?: string[];
+}
+
+export interface RecomputeSummary {
+  tenants: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  failedTenants: string[];
+  warnings: string[];
+}
+
+/**
+ * 一次保存多改（预览弹窗逐项 save）的结果合并：
+ * 每次 save 后端的重算都是「全部租户」口径，直接累加会把 tenants/skipped/failed 成倍虚增；
+ * 计数取最后一次带重算的响应（最新状态），失败租户与警告取并集去重。
+ */
+export function mergeRecomputeResults(results: Array<RecomputeLike | null | undefined>): RecomputeSummary {
+  const sum: RecomputeSummary = { tenants: 0, updated: 0, skipped: 0, failed: 0, failedTenants: [], warnings: [] };
+  for (const r of results || []) {
+    if (!r) continue;
+    if (r.tenants != null) sum.tenants = Number(r.tenants) || 0;
+    if (r.updated != null) sum.updated = Number(r.updated) || 0;
+    if (r.skipped != null) sum.skipped = Number(r.skipped) || 0;
+    if (r.failed != null) sum.failed = Number(r.failed) || 0;
+    for (const t of r.failedTenants || []) {
+      const s = String(t ?? '').trim();
+      if (s && !sum.failedTenants.includes(s)) sum.failedTenants.push(s);
+    }
+    for (const w of r.warnings || []) {
+      const s = String(w ?? '').trim();
+      if (s && !sum.warnings.includes(s)) sum.warnings.push(s);
+    }
+  }
+  if (sum.failedTenants.length > sum.failed) sum.failed = sum.failedTenants.length;
+  return sum;
+}
+
+/** Q3：本次保存是否含非成本项（倍率类）。只有纯补成本/标免费才允许在「发布被阻断」时保存 */
+export function hasNonCostChange(items: Array<{ change?: { scope?: string | null } | null }>): boolean {
+  return (items || []).some((it) => String(it?.change?.scope || '').trim().toUpperCase() !== 'COST');
+}
+
+/** Q3 保存前预检被阻断时的可读提示（带缺失清单摘要，直接显示在预览弹窗错误位，不落任何改动） */
+export function publishPreBlockedMessage(view: PublishBlockedView | null | undefined): string {
+  if (!view || !view.blocked) return '';
+  const list = view.missingCosts || [];
+  const detail = list.length
+    ? `还有 ${list.length} 个在用模型缺成本价且未标免费（${list
+        .slice(0, 3)
+        .map((m) => `${m.provider} / ${m.modelName}`)
+        .join('、')}${list.length > 3 ? ' 等' : ''}）`
+    : view.reasons[0] || '存在阻止项';
+  return `暂不能保存倍率调整：${detail}；请先补齐成本或标记免费后再保存`;
+}
+
+/** D12：从业务错误 / Axios 错误里解析错误码（业务码 / HTTP 状态 / 响应体 code） */
+export function resolvePricingErrorCode(error: unknown): number {
+  const e = error as any;
+  for (const candidate of [e?.code, e?.response?.status, e?.response?.data?.code, e?.status]) {
+    const n = Number(candidate);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+export function isForbiddenError(error: unknown): boolean {
+  return resolvePricingErrorCode(error) === 403;
+}
 </script>
 
 <script setup lang="ts">
 import { Search } from '@element-plus/icons-vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import { checkPermi } from '@/utils/permission';
 import {
   cancelPendingChange,
@@ -1030,6 +1496,7 @@ import {
   getPricingChangeLogs,
   getPricingOverview,
   previewPricingChange,
+  publishCurrentTenant,
   savePricingChange,
   savePricingPlan,
   type PricingCenterOverviewVo,
@@ -1040,7 +1507,8 @@ import {
   type PricingModelVo,
   type PricingPendingChangeVo,
   type PricingPlanSaveBo,
-  type PricingPlanVo
+  type PricingPlanVo,
+  type PricingPublishDiffVo
 } from '@/api/pricing/center';
 
 defineOptions({ name: 'PricingCenter' });
@@ -1055,14 +1523,26 @@ const logsError = ref('');
 const searchKeyword = ref('');
 const canManage = computed(() => checkPermi(['smartdock:pricing:manage']));
 
-const loadErrorTitle = computed(() => {
-  if (loadErrorCode.value === 403) return '仅平台管理员可使用定价中心（无权访问）';
-  return `定价数据加载失败：${loadError.value || '请稍后重试'}`;
-});
+const loadErrorTitle = computed(() => `定价数据加载失败：${loadError.value || '请稍后重试'}`);
+/** D12：后端 403 或 platformAdmin=false 统一走说明页（不显示原始错误 toast / 重试） */
+const forbidden = computed(() => loadErrorCode.value === 403 || overview.value?.platformAdmin === false);
 
 /* ---------------- 草稿与分组 ---------------- */
 const defaultDraft = ref('');
 const defaultInitial = ref('');
+/** D05：未编辑时显示两位（1.67），内部草稿始终保留后端原始串（1.666667）用于比对与保存 */
+const defaultTouched = ref(false);
+const defaultDisplay = computed({
+  get: () => {
+    if (defaultTouched.value) return defaultDraft.value;
+    const raw = String(defaultDraft.value ?? '').trim();
+    return raw === '' ? '' : formatMultiplier(Number(raw));
+  },
+  set: (value: string) => {
+    defaultTouched.value = true;
+    defaultDraft.value = value;
+  }
+});
 const providerDrafts = reactive<Record<string, string>>({});
 const providerInitial = reactive<Record<string, string>>({});
 const modelDrafts = reactive<Record<string, string>>({});
@@ -1080,8 +1560,10 @@ const toggleGroup = (provider: string): void => {
 
 const applyOverview = (data: PricingCenterOverviewVo): void => {
   overview.value = data;
-  defaultInitial.value = formatMultiplier(data.defaultMultiplier);
+  // D05：初始值保留后端原始串（如 1.666667），显示层才用 formatMultiplier 两位
+  defaultInitial.value = rawMultiplierText(data.defaultMultiplier);
   defaultDraft.value = defaultInitial.value;
+  defaultTouched.value = false;
   for (const key of Object.keys(providerDrafts)) delete providerDrafts[key];
   for (const key of Object.keys(providerInitial)) delete providerInitial[key];
   for (const key of Object.keys(modelDrafts)) delete modelDrafts[key];
@@ -1110,7 +1592,7 @@ const loadOverview = async (): Promise<void> => {
     const data: PricingCenterOverviewVo = res?.data ?? res;
     applyOverview(data);
   } catch (e: any) {
-    loadErrorCode.value = Number(e?.code) || 0;
+    loadErrorCode.value = resolvePricingErrorCode(e);
     loadError.value = e?.msg || e?.message || '请稍后重试';
   } finally {
     loading.value = false;
@@ -1125,7 +1607,8 @@ const loadLogs = async (): Promise<void> => {
     const data = res?.data ?? res;
     logs.value = Array.isArray(data) ? data : data?.rows || [];
   } catch (e: any) {
-    logsError.value = e?.msg || e?.message || '请稍后重试';
+    // D12：403 交给说明页，不在变更记录区再报一次错
+    if (!isForbiddenError(e)) logsError.value = e?.msg || e?.message || '请稍后重试';
   } finally {
     logsLoading.value = false;
   }
@@ -1293,6 +1776,20 @@ const dirtyEntries = computed<DirtyEntry[]>(() => {
 });
 const hasDirtyEdits = computed(() => dirtyEntries.value.length > 0);
 
+/* ---------------- 2026-12-31 定价优化状态：体检条 / 保存结果条 / 发布阻断 ---------------- */
+const saveBanner = ref<{ tone: 'warn' | 'danger'; title: string; items: string[] } | null>(null);
+const publishBlocked = ref<PublishBlockedView | null>(null);
+const missingCostModels = computed(() => collectMissingCosts(overview.value));
+const healthIssues = computed(() => buildHealthIssues(overview.value));
+const publishBlockedTitle = computed(() => {
+  const blocked = publishBlocked.value;
+  if (!blocked) return '';
+  if (blocked.missingCosts.length) {
+    return `配置已保存，但发布被拦截：还有 ${blocked.missingCosts.length} 个在用模型缺成本价，暂不能发布`;
+  }
+  return `配置已保存，但发布被拦截：${blocked.reasons[0] || '存在阻止项'}`;
+});
+
 interface PreviewItem {
   change: PricingChangeBo;
   preview: PricingChangePreviewVo;
@@ -1385,14 +1882,30 @@ const confirmPreviewSave = async (): Promise<void> => {
   if (!previewCanConfirm.value) return;
   previewDialog.saving = true;
   previewDialog.error = '';
+  saveBanner.value = null;
+  publishBlocked.value = null;
   let appliedCount = 0;
   try {
     const reason = previewDialog.reason.trim();
     const effectiveAt = previewScheduleState.value.iso;
     const confirmLowMargin = previewNeedsConfirm.value ? previewDialog.confirmLowMargin : false;
-    const results: Array<{
-      recompute?: { tenants?: number; updated?: number; skipped?: number; failed?: number; warnings?: string[] } | null;
-    }> = [];
+    // Q3 保存前硬闸：倍率类改动在「还有在用模型缺成本价且未标免费」时不得保存（只拦不落库）；
+    // 纯补成本/标免费仍允许保存，保存后再预检展示剩余缺失清单
+    if (!effectiveAt && hasNonCostChange(previewDialog.items)) {
+      let preCheck: PricingPublishDiffVo | null = null;
+      try {
+        const checkRes: any = await publishCurrentTenant(false);
+        preCheck = (checkRes?.data ?? checkRes ?? null) as PricingPublishDiffVo | null;
+      } catch {
+        preCheck = null;
+      }
+      const earlyBlocked = buildPrecheckBlockedView(preCheck, collectMissingCosts(overview.value));
+      if (earlyBlocked.blocked) {
+        previewDialog.error = publishPreBlockedMessage(earlyBlocked);
+        return;
+      }
+    }
+    const results: Array<{ recompute?: RecomputeLike | null }> = [];
     for (const item of previewDialog.items) {
       const payload: PricingChangeSaveBo = {
         ...item.change,
@@ -1404,34 +1917,42 @@ const confirmPreviewSave = async (): Promise<void> => {
       appliedCount += 1;
       results.push(res?.data ?? res ?? {});
     }
-    const summary = results.reduce(
-      (acc, r) => {
-        acc.tenants += Number(r.recompute?.tenants || 0);
-        acc.updated += Number(r.recompute?.updated || 0);
-        acc.skipped += Number(r.recompute?.skipped || 0);
-        acc.failed += Number(r.recompute?.failed || 0);
-        if (r.recompute?.warnings?.length) acc.warnings.push(...r.recompute.warnings);
-        return acc;
-      },
-      { tenants: 0, updated: 0, skipped: 0, failed: 0, warnings: [] as string[] }
-    );
-    if (effectiveAt) {
-      ElMessage.success(`已预约生效（${formatDateTime(effectiveAt)}）`);
-    } else {
-      ElMessage.success(
-        `已保存并发布：重算 ${summary.tenants} 个租户，更新 ${summary.updated} 项${summary.skipped ? `，跳过 ${summary.skipped} 项` : ''}`
-      );
-    }
-    if (summary.failed > 0) {
-      ElMessage.warning(
-        `配置已保存，但有 ${summary.failed} 个租户重算失败：${summary.warnings[0] || '请稍后重试或排查日志'}${summary.warnings.length > 1 ? ` 等 ${summary.warnings.length} 条` : ''}`
-      );
-    } else if (summary.warnings.length) {
-      ElMessage.warning(`部分项已跳过：${summary.warnings[0]}${summary.warnings.length > 1 ? ` 等 ${summary.warnings.length} 条` : ''}`);
+    const summary = mergeRecomputeResults(results.map((r) => r.recompute ?? null));
+    // Q3：立即生效保存后调 publish 预览（confirm=false，不落库）确认当前租户是否被缺成本阻断发布；
+    // 预检失败不阻断保存结果展示，回退到 save 重算结果。
+    let publishCheck: PricingPublishDiffVo | null = null;
+    if (!effectiveAt) {
+      try {
+        const checkRes: any = await publishCurrentTenant(false);
+        publishCheck = (checkRes?.data ?? checkRes ?? null) as PricingPublishDiffVo | null;
+      } catch {
+        publishCheck = null;
+      }
     }
     previewDialog.visible = false;
     if (previewDialog.fromCost) costDialog.visible = false;
     await reloadAll();
+    const missingCosts = collectMissingCosts(overview.value);
+    const blockedView = buildPublishBlockedView(publishCheck, missingCosts);
+    const feedback = buildSaveFeedback({
+      scheduled: !!effectiveAt,
+      effectiveAt,
+      tenants: summary.tenants,
+      updated: summary.updated,
+      skipped: summary.skipped,
+      failed: summary.failed,
+      warnings: summary.warnings,
+      missingCosts
+    });
+    if (blockedView.blocked) {
+      // 发布被拦截：不弹绿色成功，常驻展示缺失清单 + 去补成本
+      publishBlocked.value = blockedView;
+      saveBanner.value = summary.failed > 0 ? feedback.banner : null;
+    } else {
+      publishBlocked.value = null;
+      if (feedback.successMessage) ElMessage.success(feedback.successMessage);
+      saveBanner.value = feedback.banner;
+    }
   } catch (e: any) {
     const msg = e?.msg || e?.message || '保存失败，请稍后再试';
     if (appliedCount > 0) {
@@ -1458,6 +1979,10 @@ const costDialog = reactive({
   effectiveAt: '',
   reason: '',
   previewing: false,
+  batchOpen: false,
+  batchText: '',
+  batchImporting: false,
+  batchError: '',
   calc: {
     fee: null as number | null,
     quota: null as number | null,
@@ -1467,7 +1992,7 @@ const costDialog = reactive({
   }
 });
 
-const openCostDialog = (p: PricingProviderVo, m: PricingModelVo): void => {
+const openCostDialog = (p: PricingProviderVo, m: PricingModelVo, batchOpen = false): void => {
   costDialog.provider = p.provider;
   costDialog.modelName = m.modelName;
   costDialog.displayName = m.displayName || m.modelName;
@@ -1478,6 +2003,10 @@ const openCostDialog = (p: PricingProviderVo, m: PricingModelVo): void => {
   costDialog.effectiveMode = 'now';
   costDialog.effectiveAt = '';
   costDialog.reason = '';
+  costDialog.batchOpen = batchOpen;
+  costDialog.batchText = '';
+  costDialog.batchImporting = false;
+  costDialog.batchError = '';
   costDialog.calc = { fee: null, quota: null, listInput: null, listCached: null, listOutput: null };
   costDialog.visible = true;
 };
@@ -1496,37 +2025,43 @@ const calcResult = computed(() =>
   })
 );
 
+const validateCostTiming = (): { reason: string; effectiveAt: string | null } | null => {
+  const reason = costDialog.reason.trim();
+  if (!reason) {
+    ElMessage.warning('请填写调整原因（写入变更记录）');
+    return null;
+  }
+  let effectiveAt: string | null = null;
+  if (costDialog.effectiveMode === 'schedule') {
+    if (!costDialog.effectiveAt) {
+      ElMessage.warning('请选择预约生效时间');
+      return null;
+    }
+    const t = new Date(costDialog.effectiveAt).getTime();
+    if (!Number.isFinite(t) || t <= Date.now()) {
+      ElMessage.warning('预约生效时间必须晚于当前时间');
+      return null;
+    }
+    effectiveAt = costDialog.effectiveAt;
+  }
+  return { reason, effectiveAt };
+};
+
 const onCostPreview = async (): Promise<void> => {
   const values = [Number(costDialog.cost.input), Number(costDialog.cost.cachedInput), Number(costDialog.cost.output)];
   if (values.some((v) => !Number.isFinite(v) || v < 0)) {
     ElMessage.warning('成本价必须为非负数字');
     return;
   }
-  const reason = costDialog.reason.trim();
-  if (!reason) {
-    ElMessage.warning('请填写调整原因（写入变更记录）');
-    return;
-  }
-  let effectiveAt: string | null = null;
-  if (costDialog.effectiveMode === 'schedule') {
-    if (!costDialog.effectiveAt) {
-      ElMessage.warning('请选择预约生效时间');
-      return;
-    }
-    const t = new Date(costDialog.effectiveAt).getTime();
-    if (!Number.isFinite(t) || t <= Date.now()) {
-      ElMessage.warning('预约生效时间必须晚于当前时间');
-      return;
-    }
-    effectiveAt = costDialog.effectiveAt;
-  }
+  const timing = validateCostTiming();
+  if (!timing) return;
   const change: PricingChangeBo = {
     scope: 'COST',
     provider: costDialog.provider,
     modelName: costDialog.modelName,
     newCost: { input: values[0], cachedInput: values[1], output: values[2] },
-    effectiveAt,
-    reason
+    effectiveAt: timing.effectiveAt,
+    reason: timing.reason
   };
   costDialog.previewing = true;
   try {
@@ -1546,7 +2081,7 @@ const onCostPreview = async (): Promise<void> => {
         fromCost: true,
         effectiveMode: costDialog.effectiveMode,
         effectiveAt: costDialog.effectiveAt,
-        reason
+        reason: timing.reason
       }
     );
   } catch {
@@ -1554,6 +2089,165 @@ const onCostPreview = async (): Promise<void> => {
   } finally {
     costDialog.previewing = false;
   }
+};
+
+/* ---------------- D02：批量粘贴成本 / 逐行标记免费 ---------------- */
+const batchRows = computed<BatchCostRow[]>(() => parseBatchCostText(costDialog.batchText));
+const batchErrorCount = computed(() => batchRows.value.filter((r) => !!r.error).length);
+const batchValidCount = computed(() => batchRows.value.filter((r) => !r.error).length);
+const batchCanImport = computed(() => !costDialog.batchImporting && batchValidCount.value > 0 && batchErrorCount.value === 0);
+
+const toggleBatchPaste = (): void => {
+  costDialog.batchOpen = !costDialog.batchOpen;
+  costDialog.batchError = '';
+};
+
+const oldCostTextOf = (provider: string, modelName: string): string => {
+  const p = (overview.value?.providers || []).find((x) => x.provider === provider);
+  const m = p?.models?.find((x) => x.modelName === modelName);
+  return m?.cost ? formatCostTriple(m.cost) : '无（未设置成本价）';
+};
+
+const onBatchImport = async (): Promise<void> => {
+  if (!batchCanImport.value) return;
+  const timing = validateCostTiming();
+  if (!timing) return;
+  costDialog.batchImporting = true;
+  costDialog.batchError = '';
+  try {
+    const items: PreviewItem[] = [];
+    for (const row of batchRows.value) {
+      if (row.error) continue;
+      const change: PricingChangeBo = {
+        scope: 'COST',
+        provider: row.provider,
+        modelName: row.modelName,
+        newCost: { input: row.input, cachedInput: row.cachedInput, output: row.output },
+        effectiveAt: timing.effectiveAt,
+        reason: timing.reason
+      };
+      const res: any = await previewPricingChange(change);
+      const preview: PricingChangePreviewVo = res?.data ?? res;
+      items.push({
+        change,
+        preview,
+        label: `${row.provider} / ${row.modelName} · 成本价`,
+        oldText: oldCostTextOf(row.provider, row.modelName),
+        newText: formatCostTriple(change.newCost)
+      });
+    }
+    openPreviewDialog(items, {
+      fromCost: true,
+      effectiveMode: costDialog.effectiveMode,
+      effectiveAt: costDialog.effectiveAt,
+      reason: timing.reason
+    });
+  } catch (e: any) {
+    costDialog.batchError = e?.msg || e?.message || '批量预览失败，请稍后重试';
+  } finally {
+    costDialog.batchImporting = false;
+  }
+};
+
+const markFreeKey = ref('');
+const onMarkFree = async (p: PricingProviderVo, m: PricingModelVo): Promise<void> => {
+  if (!canManage.value || markFreeKey.value) return;
+  markFreeKey.value = modelKey(p.provider, m.modelName);
+  try {
+    const change: PricingChangeBo = {
+      scope: 'COST',
+      provider: p.provider,
+      modelName: m.modelName,
+      newCost: { input: 0, cachedInput: 0, output: 0 },
+      effectiveAt: null,
+      reason: '标记免费（成本 0）'
+    };
+    const res: any = await previewPricingChange(change);
+    const preview: PricingChangePreviewVo = res?.data ?? res;
+    openPreviewDialog(
+      [
+        {
+          change,
+          preview,
+          label: `${p.provider} / ${m.modelName} · 成本价`,
+          oldText: m.cost ? formatCostTriple(m.cost) : '无（未设置成本价）',
+          newText: formatCostTriple(change.newCost)
+        }
+      ],
+      {
+        fromCost: false,
+        effectiveMode: 'now',
+        effectiveAt: '',
+        reason: '标记免费（成本 0）'
+      }
+    );
+  } catch {
+    /* 请求层已提示错误 */
+  } finally {
+    markFreeKey.value = '';
+  }
+};
+
+/* ---------------- D18 体检条跳转 / Q3 去补成本 ---------------- */
+const scrollToId = (id: string): void => {
+  if (typeof document === 'undefined') return;
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+const jumpToMissingCost = (): void => {
+  const first = missingCostModels.value[0];
+  if (first) {
+    searchKeyword.value = '';
+    const p = (overview.value?.providers || []).find((x) => x.provider === first.provider);
+    if (p) collapsedGroups.delete(p.provider);
+  }
+  scrollToId('pricing-models-card');
+};
+
+const openBatchCostDialog = (): void => {
+  const missing = publishBlocked.value?.missingCosts?.length ? publishBlocked.value.missingCosts : missingCostModels.value;
+  const first = missing[0];
+  const providers = overview.value?.providers || [];
+  let hitProvider: PricingProviderVo | undefined;
+  let hitModel: PricingModelVo | undefined;
+  if (first) {
+    hitProvider = providers.find((x) => x.provider === first.provider);
+    hitModel = hitProvider?.models?.find((x) => x.modelName === first.modelName);
+  }
+  if (!hitProvider || !hitModel) {
+    for (const candidate of providers) {
+      if (candidate.models && candidate.models.length) {
+        hitProvider = candidate;
+        hitModel = candidate.models[0];
+        break;
+      }
+    }
+  }
+  if (hitProvider && hitModel) {
+    openCostDialog(hitProvider, hitModel, true);
+    return;
+  }
+  ElMessage.warning('暂无可录入的模型，请刷新后重试');
+};
+
+const goFixCosts = (): void => {
+  if (canManage.value) {
+    openBatchCostDialog();
+    return;
+  }
+  jumpToMissingCost();
+};
+
+const onHealthAction = (key: PricingHealthIssue['key']): void => {
+  if (key === 'sellable-plans') {
+    scrollToId('pricing-plans-card');
+    return;
+  }
+  if (key === 'missing-costs') {
+    jumpToMissingCost();
+    return;
+  }
+  scrollToId('pricing-pending-block');
 };
 
 /* ---------------- 待生效预约 ---------------- */
@@ -1585,7 +2279,7 @@ const onCancelPending = async (p: PricingPendingChangeVo): Promise<void> => {
 const subscribePlans = computed<PricingPlanVo[]>(() =>
   (overview.value?.plans || []).filter((p) => p.kind === 'SUBSCRIBE')
 );
-const isPlanEnabled = (enabled: string | boolean | null | undefined): boolean => enabled === '1' || enabled === true;
+const isPlanEnabled = (enabled: string | boolean | null | undefined): boolean => isEnabledFlag(enabled);
 const profitPillClass = (level: ProfitLevel): string => {
   if (level === 'RED') return 'ui-pill--neg';
   if (level === 'YELLOW') return 'ui-pill--warn';
@@ -1769,9 +2463,30 @@ const onTogglePlan = async (p: PricingPlanVo): Promise<void> => {
   }
 };
 
+/* ---------------- D03：未保存改动离开确认（复用 dirtyEntries / hasDirtyEdits） ---------------- */
+const confirmLeaveIfDirty = (): Promise<boolean> => {
+  if (!hasDirtyEdits.value) return Promise.resolve(true);
+  return ElMessageBox.confirm('当前有未保存的倍率修改，离开将丢失这些改动。', '有未保存的改动', {
+    type: 'warning',
+    confirmButtonText: '离开并丢弃',
+    cancelButtonText: '继续编辑'
+  })
+    .then(() => true)
+    .catch(() => false);
+};
+onBeforeRouteLeave(async () => (hasDirtyEdits.value ? await confirmLeaveIfDirty() : true));
+
+const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+  if (!hasDirtyEdits.value) return;
+  e.preventDefault();
+  e.returnValue = '';
+};
+
 onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload);
   void reloadAll();
 });
+onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload));
 </script>
 
 <style scoped>
@@ -1809,6 +2524,44 @@ onMounted(() => {
 }
 .pricing-alert {
   margin-bottom: 8px;
+}
+/* D18：顶部体检条（无问题不渲染） */
+.health-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-card-radius);
+  background: var(--app-surface);
+}
+.health-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: var(--dcs-font-sm);
+}
+.health-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+/* D01 / Q3：常驻可关提示条 */
+.save-banner-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.save-banner-head .bar-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.publish-blocked-actions {
+  margin-top: 8px;
 }
 .card-head {
   display: flex;
@@ -2458,6 +3211,97 @@ onMounted(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 12px;
+}
+/* D02：批量粘贴成本入口 */
+.batch-block {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--app-card-radius);
+  background: var(--app-raised);
+}
+.batch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.batch-hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--app-faint);
+  font-size: var(--dcs-font-xs);
+  overflow-wrap: anywhere;
+}
+.batch-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.batch-textarea :deep(.el-textarea__inner) {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: var(--dcs-font-sm);
+}
+.batch-scroll {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--app-card-radius);
+  background: var(--app-surface);
+}
+.batch-cols,
+.batch-row {
+  display: grid;
+  grid-template-columns: 44px 90px minmax(160px, 1.2fr) 70px 70px 70px 70px;
+  column-gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  min-width: 620px;
+  font-size: var(--dcs-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+.batch-cols {
+  background: var(--app-raised);
+  color: var(--app-faint);
+  border-bottom: 1px solid var(--app-rule);
+}
+.batch-row {
+  color: var(--app-muted);
+  border-bottom: 1px solid var(--app-rule);
+}
+.batch-row:last-child {
+  border-bottom: 0;
+}
+.batch-row--error {
+  background: var(--dcs-color-danger-light-9);
+  color: var(--el-color-danger-dark-2);
+}
+.batch-row--error .batch-error {
+  grid-column: 2 / -1;
+  overflow-wrap: anywhere;
+}
+.batch-model {
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+.batch-note {
+  margin: 0;
+  color: var(--app-faint);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+}
+.batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+.batch-stats {
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
 }
 .cost-field {
   display: flex;

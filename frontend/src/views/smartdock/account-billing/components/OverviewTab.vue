@@ -47,7 +47,7 @@
       <div class="layer-card">
         <span class="lc-k">现金余额</span>
         <strong class="lc-v">{{ money(myCash) }}</strong>
-        <span class="lc-note">钱包余额：充值进来才能用；只有开启余额兜底后，套餐额度用完才会动它。</span>
+        <span class="lc-note">钱包余额：充值进来才能用；只有开启「自动扣余额」后，套餐额度用完才会动它。</span>
         <el-button
           v-if="showCommercial"
           v-hasPermi="['smartdock:wallet:recharge']"
@@ -78,7 +78,7 @@
         <el-button v-if="showCommercial" link type="primary" @click="goCredit">买套餐 / 看套餐</el-button>
       </div>
       <div v-if="permFallback" class="layer-card">
-        <span class="lc-k">余额兜底</span>
+        <span class="lc-k">自动扣余额</span>
         <el-switch
           :model-value="fallbackEnabled"
           :disabled="fallbackFailed || !fallbackGlobalEnabled || fallbackBusy || !creditSummary?.subscribed"
@@ -284,16 +284,16 @@ const weeklyRemaining = computed(() => {
 });
 const fallbackText = computed(() => {
   if (fallbackFailed.value) {
-    return '余额兜底状态暂时读不到，刷新后再看；这不代表已关闭。';
+    return '「自动扣余额」状态暂时读不到，刷新后再看；这不代表已关闭。';
   }
   if (!fallbackGlobalEnabled.value) {
-    return '平台已全局关闭余额兜底（事故止损中），租户开关暂不生效。';
+    return '平台已全局关闭「自动扣余额」（事故止损中），租户开关暂不生效。';
   }
   if (creditDenied.value) {
-    return '当前角色没有套餐查看权限，看不到套餐状态；下方开关直接控制余额兜底。';
+    return '当前角色没有套餐查看权限，看不到套餐状态；下方开关直接控制「自动扣余额」。';
   }
   if (creditFailed.value) {
-    return '套餐状态暂时读不到，无法判断余额兜底是否生效；刷新后再看。';
+    return '套餐状态暂时读不到，无法判断「自动扣余额」是否生效；刷新后再看。';
   }
   if (!creditSummary.value?.subscribed) {
     return '当前没有生效套餐，按钱包余额计费；余额是唯一扣费来源。';
@@ -352,8 +352,8 @@ const getWeekMetrics = async () => {
 const onFallbackChange = async (val: string | number | boolean) => {
   const next = Boolean(val);
   const tip = next
-    ? '开启余额兜底后，套餐周池 / 加油包用完了会自动扣钱包余额。确认开启？'
-    : '关闭余额兜底后，套餐周池 / 加油包用完将暂停调用，不会动钱包余额。确认关闭？';
+    ? '开启「自动扣余额」后，套餐周池 / 加油包用完了会自动扣钱包余额。确认开启？'
+    : '关闭「自动扣余额」后，套餐周池 / 加油包用完将暂停调用，不会动钱包余额。确认关闭？';
   try {
     await proxy?.$modal.confirm(tip);
   } catch {
@@ -363,7 +363,7 @@ const onFallbackChange = async (val: string | number | boolean) => {
   try {
     await setWalletFallback(next);
     fallbackEnabled.value = next;
-    proxy?.$modal.msgSuccess(next ? '余额兜底已开启' : '余额兜底已关闭');
+    proxy?.$modal.msgSuccess(next ? '「自动扣余额」已开启' : '「自动扣余额」已关闭');
   } catch {
     // 失败由拦截器统一 toast；开关保持原值（model-value 不落新值）
   } finally {

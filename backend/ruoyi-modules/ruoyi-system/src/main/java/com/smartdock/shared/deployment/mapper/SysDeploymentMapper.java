@@ -112,9 +112,13 @@ public interface SysDeploymentMapper extends BaseMapper<SysDeployment> {
     @InterceptorIgnore(tenantLine = "true")
     Long selectSuperAdminRoleId(@Param("tenantId") String tenantId);
 
-    /** 某账号当前生效的角色 key（平台管理员判据用；不走角色服务，避免租户上下文把结果裁掉） */
+    /**
+     * 某账号绑定且生效的全局角色 key（平台管理员判据用；不走角色服务，避免租户上下文把结果裁掉）。
+     * 只认平台租户 000000 的角色：租户本地同名 role_key='platform_admin' 不构成平台管理员（D17 收口）。
+     */
     @Select("select r.role_key from sys_role r join sys_user_role ur on ur.role_id = r.role_id "
-        + "where ur.user_id = #{userId} and r.del_flag = '0' and r.status = '0'")
+        + "where ur.user_id = #{userId} and r.del_flag = '0' and r.status = '0' "
+        + "and r.tenant_id = '000000'")
     @InterceptorIgnore(tenantLine = "true")
     List<String> selectRoleKeys(@Param("userId") Long userId);
 

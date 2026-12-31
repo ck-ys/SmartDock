@@ -21,7 +21,7 @@ public final class AiServiceCodeLabels {
         Map.entry("AI_PROFILE_EMBEDDING", "向量化"),
         Map.entry("ADMIN_GIFT", "开户赠送"),
         Map.entry("RECHARGE", "充值"),
-        Map.entry("AI_CREDIT_SUBSCRIBE", "积分套餐订阅扣款"),
+        Map.entry("AI_CREDIT_SUBSCRIBE", "套餐与加油包订阅扣款"),
         Map.entry("AI_CREDIT_BOOST", "加油包购买")
     );
 

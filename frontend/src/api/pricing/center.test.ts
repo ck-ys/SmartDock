@@ -29,10 +29,14 @@ describe('定价中心 API 契约', () => {
     request.mockResolvedValue({ code: 200, data: {} });
   });
 
-  it('getPricingOverview 走 GET /pricing-center/overview', async () => {
+  it('getPricingOverview 走 GET /pricing-center/overview，403 静默交给说明页', async () => {
     await getPricingOverview();
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls[0][0]).toEqual({ url: '/pricing-center/overview', method: 'get' });
+    expect(request.mock.calls[0][0]).toEqual({
+      url: '/pricing-center/overview',
+      method: 'get',
+      custom: { silentCodes: [403] }
+    });
   });
 
   it('previewPricingChange 走 POST /pricing-center/preview，Body 原样带上', async () => {
@@ -83,18 +87,20 @@ describe('定价中心 API 契约', () => {
     });
   });
 
-  it('getPricingChangeLogs 走 GET /pricing-center/change-logs?limit=20', async () => {
+  it('getPricingChangeLogs 走 GET /pricing-center/change-logs?limit=20，403 静默交给说明页', async () => {
     await getPricingChangeLogs();
     expect(request.mock.calls[0][0]).toEqual({
       url: '/pricing-center/change-logs',
       method: 'get',
-      params: { limit: 20 }
+      params: { limit: 20 },
+      custom: { silentCodes: [403] }
     });
     await getPricingChangeLogs(5);
     expect(request.mock.calls[1][0]).toEqual({
       url: '/pricing-center/change-logs',
       method: 'get',
-      params: { limit: 5 }
+      params: { limit: 5 },
+      custom: { silentCodes: [403] }
     });
   });
 
