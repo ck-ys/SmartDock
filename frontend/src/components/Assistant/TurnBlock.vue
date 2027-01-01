@@ -1056,19 +1056,19 @@ ${it.url}`"
       >
         <IconSpan name="star" />
       </button>
-      <!-- 计费批 Q5：本轮扣费来源可见（套餐积分 / 余额），点开看明细；账本流水为准 -->
+      <!-- 本轮用量和扣费明细 -->
       <div v-if="hasCostMeta" class="cost-host">
         <button
           type="button"
           class="fua-t fua-cost"
           :aria-expanded="costOpen"
-          :title="'本轮扣费明细（账本流水为准）'"
+          :title="usageButtonTitle(turn)"
           @click="costOpen = !costOpen"
         >
-          <IconSpan name="zap" /> {{ costLabel }}<span class="cc-caret" :class="{ up: costOpen }">⌄</span>
+          <IconSpan name="zap" /> {{ usageChipLabel(turn) }}<span class="cc-caret" :class="{ up: costOpen }">⌄</span>
         </button>
-        <div v-if="costOpen" class="costpop" role="dialog" aria-label="本轮扣费明细">
-          <b>本轮扣费明细</b>
+        <div v-if="costOpen" class="costpop" role="dialog" :aria-label="costPopupTitle">
+          <b>{{ costPopupTitle }}</b>
           <div class="cr">
             <span>扣费来源</span><span>{{ costSourceLabel }}</span>
           </div>
@@ -1078,22 +1078,19 @@ ${it.url}`"
           <div v-if="turn.costWalletYuan != null && turn.costWalletYuan > 0" class="cr">
             <span>钱包余额</span><span>¥{{ turn.costWalletYuan.toFixed(4) }}</span>
           </div>
-          <div v-if="turn.tokens != null" class="cr">
-            <span>Tokens</span><span>{{ turn.tokens }}</span>
+          <div v-if="turn.tokens != null && turn.tokens > 0" class="cr">
+            <span>{{ turn.costEstimated ? '估算用量' : '用量' }}</span><span>{{ formatExactTokens(turn.tokens) }} tokens（含上下文）</span>
           </div>
-          <div v-if="turn.costYuan != null" class="cr">
+          <div v-if="hasUsageBreakdown(turn)" class="cr">
+            <span>输入 / 输出</span><span>{{ formatExactTokens(turn.costInputTokens) }} / {{ formatExactTokens(turn.costOutputTokens) }}</span>
+          </div>
+          <div v-if="turn.costYuan != null && (hasCharge || turn.costYuan > 0)" class="cr">
             <span>折算金额</span><span>¥{{ turn.costYuan.toFixed(4) }}</span>
           </div>
-          <p class="cn">套餐积分 1 积分 = 1 分钱；折算金额按模型原价显示，未乘积分倍率；扣费以账本流水为准。</p>
+          <p v-if="hasCharge" class="cn">套餐积分 1 积分 = 1 分钱；折算金额按模型原价显示，未乘积分倍率；扣费以账本流水为准。</p>
+          <p class="cn">{{ usageNote(turn) }}</p>
         </div>
       </div>
-      <span
-        v-else-if="turn.tokens != null"
-        class="fua-t"
-        :title="turn.costYuan != null ? `本回合费用 ¥${turn.costYuan.toFixed(4)}` : '本回合用量'"
-        ><!-- 批I 零技术词：tok 英文单位去掉，纯数字+图标（换算成「字」会失真，不给伪精确单位） --><IconSpan name="zap" /> 用量
-        {{ turn.tokens }}</span
-      >
       <span v-if="turn.memInjected" class="fua-mem" :title="`已参考你的 ${turn.memInjected.count} 条记忆，约 ${turn.memInjected.chars} 字（没命中时不显示）`"
         ><IconSpan name="brain" /> 参考 {{ turn.memInjected.count }} 条记忆 · 约 {{ turn.memInjected.chars }} 字</span
       >
@@ -1197,6 +1194,7 @@ import {
 import SubagentSummaryRow from './subagent/SubagentSummaryRow.vue';
 import { parseDispatchArgs, parseDispatchBrief, parseDispatchResult } from './subagent/subagentStore';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
+import { formatExactTokens, hasUsageBreakdown, hasUsageCharge, usageButtonTitle, usageChipLabel, usageNote, usagePopupTitle } from './turnUsage';
 import {
   buildTimeline,
   groupFailCount,
@@ -1505,11 +1503,10 @@ function restoreVote() {
   fbOpen.value = false;
 }
 watch([() => props.threadId, () => props.turn.id], restoreVote, { immediate: true });
-/** 计费批 Q5：本轮扣费明细弹层（来源 / 积分 / 钱包金额） */
 const costOpen = ref(false);
-const hasCostMeta = computed(
-  () => props.turn.tokens != null || props.turn.costCredits > 0 || (props.turn.costWalletYuan ?? 0) > 0
-);
+const hasCharge = computed(() => hasUsageCharge(props.turn));
+const hasCostMeta = computed(() => (props.turn.tokens ?? 0) > 0 || hasCharge.value);
+const costPopupTitle = computed(() => usagePopupTitle(props.turn));
 const costSourceLabel = computed(() => {
   switch (props.turn.costSource) {
     case 'PREPAID':
@@ -1524,16 +1521,6 @@ const costSourceLabel = computed(() => {
       if (props.turn.costCredits > 0) return '套餐积分（周池 / 加油包）';
       return (props.turn.costWalletYuan ?? 0) > 0 ? '钱包余额' : '未扣费';
   }
-});
-const costLabel = computed(() => {
-  if (props.turn.costCredits > 0) {
-    return `本轮消耗 ${props.turn.costCredits} 积分`;
-  }
-  const wallet = props.turn.costWalletYuan ?? 0;
-  if (wallet > 0) {
-    return `本轮扣余额 ¥${wallet.toFixed(4)}`;
-  }
-  return props.turn.tokens != null ? `用量 ${props.turn.tokens}` : '本轮明细';
 });
 /** 过程行时间线（2026-12-20 拍板 Q1-1/Q5-1）：干完不再 1s 自动整块收起，默认 folded=false；
  *  点状态条才整轮收起/放出（只藏过程行，正文与子智能体摘要保留）。 */
@@ -5863,7 +5850,6 @@ html[data-palette='zcode'] .dcs-turn {
 /* 计费批 Q5：扣费来源（默认收起，点开看明细） */
 .cost-host {
   margin-left: auto;
-  position: relative;
   display: flex;
 }
 .fua-cost {
@@ -5895,13 +5881,14 @@ html[data-palette='zcode'] .dcs-turn {
 .costpop {
   position: absolute;
   right: 0;
-  bottom: 22px;
+  bottom: calc(100% + 6px);
+  max-width: 100%;
   background: var(--el-bg-color);
   border: 1px solid var(--dcs-border-color);
   border-radius: var(--dcs-radius-md);
   box-shadow: var(--el-box-shadow-light);
   padding: 10px 12px;
-  width: 232px;
+  width: 264px;
   z-index: 35;
   font-size: 12px;
   color: var(--dcs-text-regular);
@@ -5928,6 +5915,7 @@ html[data-palette='zcode'] .dcs-turn {
     color: var(--dcs-text-placeholder);
   }
 }
+/* 手机档与窄抽屉统一由 .costpop 挂整条尾行右边缘，不再按视口单独覆盖 */
 
 /* 👎 问卷（原型 fbpop：236px，锚在踩钮上方） */
 .fb-host {

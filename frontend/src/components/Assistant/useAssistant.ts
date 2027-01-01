@@ -17,6 +17,7 @@ import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { autoResolveAllowed } from './hitlAuto';
 import { ACT, toolVerb } from './toolVerbs';
+import { normalizeUsageAmount, normalizeUsageCount } from './turnUsage';
 import {
   canSubmitEdit,
   cutHistoryForEdit,
@@ -386,6 +387,9 @@ export interface AssistantTurn {
   costSource: '' | 'WALLET' | 'PREPAID' | 'PREPAID+WALLET' | 'NONE';
   costCredits: number;
   costWalletYuan: number | null;
+  costEstimated: boolean;
+  costInputTokens: number | null;
+  costOutputTokens: number | null;
   /** ckys3 解锁板题9（2026-11-12）：本轮注入了几条记忆/多少字（CUSTOM memory_turn）；
    *  null=没命中或拿不到 run 上下文→不显示（不猜、不硬凑） */
   memInjected: { count: number; chars: number } | null;
@@ -640,6 +644,9 @@ function emptyTurn(question: string): AssistantTurn {
     costSource: '',
     costCredits: 0,
     costWalletYuan: null,
+    costEstimated: false,
+    costInputTokens: null,
+    costOutputTokens: null,
     memInjected: null,
     memUpdated: [],
     stamp: '',
@@ -1248,16 +1255,22 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       onCustom: (name, value) => {
         if (name === 'cost_meta' && value && typeof value === 'object') {
           const v = value as {
-            yuan?: number;
-            tokens?: number;
+            yuan?: unknown;
+            tokens?: unknown;
             credits?: number;
-            walletYuan?: number;
+            walletYuan?: unknown;
             source?: string;
+            estimated?: boolean;
+            inputTokens?: unknown;
+            outputTokens?: unknown;
           };
-          turn.costYuan = v.yuan ?? null;
-          turn.tokens = v.tokens ?? null;
+          turn.costYuan = normalizeUsageAmount(v.yuan);
+          turn.tokens = normalizeUsageCount(v.tokens);
+          turn.costEstimated = v.estimated === true;
+          turn.costInputTokens = normalizeUsageCount(v.inputTokens);
+          turn.costOutputTokens = normalizeUsageCount(v.outputTokens);
           turn.costCredits = typeof v.credits === 'number' ? v.credits : 0;
-          turn.costWalletYuan = typeof v.walletYuan === 'number' ? v.walletYuan : null;
+          turn.costWalletYuan = normalizeUsageAmount(v.walletYuan);
           turn.costSource =
             v.source === 'WALLET' || v.source === 'PREPAID' || v.source === 'PREPAID+WALLET' || v.source === 'NONE'
               ? v.source
