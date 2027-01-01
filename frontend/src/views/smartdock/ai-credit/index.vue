@@ -49,8 +49,7 @@
         show-icon
       >
         <template #title>
-          套餐已到期，已停止套餐积分；续费后恢复。
-          {{ fallbackEnabled ? '已开启「自动扣余额」：继续对话按钱包余额计费。' : '想继续使用请自行开启「自动扣余额」（「账户与账单 → 账户总览」）。' }}
+          {{ expiredAlertText(fallbackEnabled, canSubscribe) }}
         </template>
       </el-alert>
 
@@ -66,8 +65,7 @@
               下次恢复 {{ nextWeekStartText }}（从订阅开始每 7 天）；本周已用 {{ fmt(summary.weeklyUsed) }} 积分
             </template>
             <template v-else-if="subscriptionState === 'expired'">
-              套餐已到期，已停止套餐积分；续费后恢复。
-              {{ fallbackEnabled ? '已开启「自动扣余额」，继续对话按钱包余额计费。' : '想继续使用请自行开启「自动扣余额」（「账户与账单 → 账户总览」）。' }}
+              {{ expiredHeroHint(fallbackEnabled, canSubscribe) }}
             </template>
             <template v-else> 当前按钱包余额计费，积分池不动；订阅套餐后对话先扣套餐积分 </template>
           </div>
@@ -102,6 +100,7 @@
         加油包自购买起 12 个月有效，过期未用失效；当前没有生效套餐，未过期部分暂时冻结，续费后恢复。
       </div>
       <div v-if="quotaHint" class="sub-freeze-hint sub-quota-hint">{{ quotaHint }}</div>
+      <div v-if="!canSubscribe" class="no-buy-hint">当前账号没有购买或续费套餐的权限，如需开通、续费或购买加油包请联系管理员。</div>
       <div v-if="priceNote" class="sub-note-line">
         当前最低生效倍率 <b>{{ formatMultiplier(priceNote.minEffectiveMultiplier) }}</b>
         <template v-if="priceNote.lastAdjustedAt"> · 最近调整 {{ shortDate(priceNote.lastAdjustedAt) }}</template>
@@ -561,6 +560,40 @@ export function quotaExhaustedHint(
   return `${parts.join('；')}。这是额度用完，不是套餐到期。${tail}`;
 }
 
+/**
+ * Q7-1（D06）：扣费方式三态 + 自动扣余额开/关。
+ * 到期且未开自动扣余额时真实状态是「已暂停」，不能宣称按钱包扣费；已开启则仍按钱包余额计费。
+ */
+export function billingModeView(state: SubscriptionState, fallbackEnabled: boolean, canBuy = true): { value: string; hint: string } {
+  if (state === 'active') {
+    return fallbackEnabled
+      ? { value: '套餐 + 余额', hint: '套餐用完自动扣余额（已开启）' }
+      : { value: '套餐积分', hint: '套餐用完暂停，不扣余额（未开启自动扣余额）' };
+  }
+  if (state === 'expired') {
+    return fallbackEnabled
+      ? { value: '钱包余额', hint: '按实际用量扣钱包（元）' }
+      : { value: '已暂停', hint: canBuy ? '未开启自动扣余额，续费或购买套餐后恢复' : '未开启自动扣余额，请联系管理员' };
+  }
+  return { value: '钱包余额', hint: '按实际用量扣钱包（元）' };
+}
+
+/** 到期后只给当前账号可以执行的恢复方式。 */
+export function expiredAlertText(fallbackEnabled: boolean, canBuy = true): string {
+  if (fallbackEnabled) return '套餐已到期，已开启「自动扣余额」，继续对话按钱包余额计费。';
+  return canBuy ? '套餐已到期，AI 调用已暂停。续费或购买新套餐后可恢复。' : '套餐已到期，AI 调用已暂停。请联系管理员。';
+}
+
+export function expiredHeroHint(fallbackEnabled: boolean, canBuy = true): string {
+  if (fallbackEnabled) return '继续对话按钱包余额计费。';
+  return canBuy ? '续费或购买新套餐后恢复。' : '如需恢复，请联系管理员。';
+}
+
+export function subscriptionMetricHint(state: SubscriptionState, fallbackEnabled: boolean, canBuy = true): string {
+  if (state === 'expired') return expiredHeroHint(fallbackEnabled, canBuy);
+  return state === 'active' ? '' : '助手对话按钱包余额计费';
+}
+
 /** 日期时间展示：yyyy-MM-dd HH:mm */
 export function formatDateTime(value?: string | null): string {
   if (!value) return '--';
@@ -575,7 +608,7 @@ const DEFAULT_CUSTOMER_RULES = [
   '1 积分 = ¥0.01（1 分钱）',
   '积分价按当前生效倍率折算，客户只需要看生效倍率',
   '套餐折扣与倍率无关；套餐积分按消费时生效倍率扣，不锁购买时倍率',
-  '套餐到期即停止套餐积分，续费后恢复；想继续使用请自行开启「自动扣余额」',
+  '套餐到期即停止套餐积分，续费后恢复；如已自行开启「自动扣余额」，继续对话按钱包余额计费',
   '加油包自购买起 12 个月有效，过期未用失效；无套餐期间冻结，续费后恢复未过期部分；套餐周额度每 7 天清零'
 ];
 
@@ -690,6 +723,7 @@ const currentPlanName = computed(() => {
 const canGoRecharge = computed(() =>
   checkPermi(['smartdock:wallet:list', 'smartdock:wallet:recharge', 'smartdock:wallet-ledger:list', 'smartdock:payment-order:list'])
 );
+const canSubscribe = computed(() => checkPermi(['smartdock:aicredit:subscribe']));
 
 const subscribePlans = computed(() => plans.value.filter((p) => p.kind === 'SUBSCRIBE'));
 const visibleSubscribePlans = computed(() =>
@@ -747,34 +781,33 @@ const quotaHint = computed(() =>
     : ''
 );
 
-const headerMetrics = computed(() => [
-  {
-    label: '订阅状态',
-    value: subscriptionState.value === 'active' ? summary.value.planName || '已订阅' : subscriptionStateLabel.value,
-    hint:
-      subscriptionState.value === 'active'
-        ? `有效期至 ${shortDate(summary.value.endTime)}`
-        : subscriptionState.value === 'expired'
-          ? fallbackEnabled.value
-            ? '已到期：继续对话按钱包余额计费（自动扣余额已开启）'
-            : '已到期：续费后恢复，或自行开启「自动扣余额」'
-          : '助手对话按钱包余额计费',
-    tone: (subscriptionState.value === 'active' ? 'success' : subscriptionState.value === 'expired' ? 'warning' : 'neutral') as
-      | 'success'
-      | 'warning'
-      | 'neutral'
-  },
-  {
-    label: '扣费方式',
-    value: summary.value.subscribed ? (fallbackEnabled.value ? '套餐 + 余额' : '套餐积分') : '钱包余额',
-    hint: summary.value.subscribed
-      ? fallbackEnabled.value
-        ? '套餐用完自动扣余额（已开启）'
-        : '套餐用完暂停，不扣余额（未开启自动扣余额）'
-      : '按实际用量扣钱包（元）',
-    tone: (summary.value.subscribed ? 'primary' : 'neutral') as 'primary' | 'neutral'
-  }
-]);
+const headerMetrics = computed(() => {
+  const mode = billingModeView(subscriptionState.value, fallbackEnabled.value, canSubscribe.value);
+  return [
+    {
+      label: '订阅状态',
+      value: subscriptionState.value === 'active' ? summary.value.planName || '已订阅' : subscriptionStateLabel.value,
+      hint:
+        subscriptionState.value === 'active'
+          ? `有效期至 ${shortDate(summary.value.endTime)}`
+          : subscriptionMetricHint(subscriptionState.value, fallbackEnabled.value, canSubscribe.value),
+      tone: (subscriptionState.value === 'active' ? 'success' : subscriptionState.value === 'expired' ? 'warning' : 'neutral') as
+        | 'success'
+        | 'warning'
+        | 'neutral'
+    },
+    {
+      label: '扣费方式',
+      value: mode.value,
+      hint: mode.hint,
+      tone: (subscriptionState.value === 'expired' && !fallbackEnabled.value
+        ? 'warning'
+        : subscriptionState.value === 'active'
+          ? 'primary'
+          : 'neutral') as 'primary' | 'neutral' | 'warning'
+    }
+  ];
+});
 
 const fmt = (n?: number | null) => `${Number(n || 0).toLocaleString('zh-CN')}`;
 const shortDate = (s?: string | null) => (s ? String(s).slice(0, 10) : '--');

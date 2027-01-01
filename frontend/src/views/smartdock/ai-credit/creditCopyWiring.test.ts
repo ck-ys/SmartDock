@@ -37,9 +37,10 @@ describe('2026-12-31 定价优化批 D04 / D13 / Q1 / Q4 客户页文案', () =>
     expect(page).not.toContain('自动切换为钱包');
   });
 
-  it('Q1 到期与额度用尽分开写：到期引导续费或自行开启自动扣余额', () => {
-    expect(page).toContain('已停止套餐积分');
-    expect(page).toContain('自行开启「自动扣余额」');
+  it('到期提示按实际开关和购买权限展示，额度用尽单独说明', () => {
+    expect(page).toContain('{{ expiredAlertText(fallbackEnabled, canSubscribe) }}');
+    expect(page).toContain('{{ expiredHeroHint(fallbackEnabled, canSubscribe) }}');
+    expect(page).not.toContain('请自行开启「自动扣余额」');
     expect(page).toContain('quotaExhaustedHint');
     expect(page).toContain('这是额度用完，不是套餐到期');
     // 接线守卫：函数必须真的渲染到页面上，不能只定义不接线

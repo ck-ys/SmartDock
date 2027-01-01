@@ -8,7 +8,7 @@
  * 3. 按人汇总里 operatorId 为空的桶显示「系统/未归属」，原样保留不丢弃。
  * 不算请求、不碰浏览器对象，node 环境可直接单测。
  */
-import type { AiUsageByOperatorRow } from '@/api/smartdock/ai/types';
+import type { AiUsageAnalysisSummary, AiUsageAnalysisTrendRow, AiUsageByOperatorRow } from '@/api/smartdock/ai/types';
 
 export const SUPER_PERMISSION = '*:*:*';
 export const USAGE_VIEW_PERM = 'smartdock:usage:view';
@@ -45,6 +45,52 @@ export function formatTokens(value: number | null | undefined): string {
 
 export function formatCount(value: number | null | undefined): string {
   return formatInteger(value);
+}
+
+/** Q7-1（D07）：用量分析图标题与缺价口径（四种金额样本：全已知 / 全未知 / 一已知一未知 / 真零价） */
+export interface AnalysisChartMeta {
+  hideAmountCharts: boolean;
+  hasUnknown: boolean;
+  unknownCount: number;
+  trendTitle: string;
+  modelTitle: string;
+  userTitle: string;
+  deptTitle: string;
+}
+
+export function analysisChartMeta(summary?: Partial<AiUsageAnalysisSummary> | null): AnalysisChartMeta {
+  const s = summary ?? {};
+  const rawUnknown = Number(s.unknownCount);
+  const unknownCount = Number.isInteger(rawUnknown) && rawUnknown > 0 ? rawUnknown : 0;
+  const hasUnknown = unknownCount > 0 || s.costKnown === false;
+  const knownCostText = formatCost(s.knownCost, true, s.currency);
+  // 旧接口或不完整的响应不足以区分缺价和免费。
+  const hideAmountCharts = hasUnknown && (!unknownCount || s.knownCount == null || knownCostText === MISSING_COST);
+  return {
+    hideAmountCharts,
+    hasUnknown,
+    unknownCount,
+    trendTitle: unknownCount > 0 ? `已知消耗 ${knownCostText} · 另有 ${unknownCount} 次价格未知` : '每日消耗趋势（金额柱 + 次数线）',
+    modelTitle: unknownCount > 0 ? '模型占比（仅含已知金额）' : '模型占比（按消耗）',
+    userTitle: unknownCount > 0 ? '用户排行（仅含已知金额）' : '消耗前 10 用户（含部门）',
+    deptTitle: unknownCount > 0 ? '部门分布（仅含已知金额）' : '部门消耗分布'
+  };
+}
+
+/** 占比 / 排行只保留至少有一条已知金额的行；纯未知组（knownCount=0）不进入金额图 */
+export function analysisAmountRows<T extends { cost: number | null; knownCount?: number }>(rows: T[]): T[] {
+  return rows.filter((row) => row.cost != null && (row.knownCount == null || Number(row.knownCount) > 0));
+}
+
+/** 已知部分照常画柱，纯未知日期不画金额，空日保持 0。 */
+export function trendChartPoints(rows: AiUsageAnalysisTrendRow[]): AiUsageAnalysisTrendRow[] {
+  return rows.map((row) => {
+    const calls = Number(row.calls);
+    const unknownCount = Number(row.unknownCount ?? 0);
+    const knownCount = Number(row.knownCount ?? Math.max(0, calls - unknownCount));
+    const cost = calls === 0 ? 0 : knownCount > 0 && row.cost != null ? Number(row.cost) : null;
+    return { day: row.day, calls, cost, knownCount, unknownCount };
+  });
 }
 
 export interface UsageViewPermissions {

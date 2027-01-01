@@ -75,25 +75,31 @@ public class AiUsageAnalysisService {
         out.put("beginDate", r.begin().toString());
         out.put("endDate", r.end().toString());
         out.put("trend", trendZeroFilled(tenantId, r));
-        out.put("modelShare", analysisMapper.modelShare(tenantId, r.beginAt(), r.endExclAt()));
-        out.put("topUsers", analysisMapper.topUsers(tenantId, r.beginAt(), r.endExclAt()));
-        out.put("deptShare", analysisMapper.deptShare(tenantId, r.beginAt(), r.endExclAt()));
+        out.put("modelShare", normalizeGroupRows(analysisMapper.modelShare(tenantId, r.beginAt(), r.endExclAt())));
+        out.put("topUsers", normalizeGroupRows(analysisMapper.topUsers(tenantId, r.beginAt(), r.endExclAt())));
+        out.put("deptShare", normalizeGroupRows(analysisMapper.deptShare(tenantId, r.beginAt(), r.endExclAt())));
         Map<String, Object> row = analysisMapper.summaryRow(tenantId, r.beginAt(), r.endExclAt());
         Map<String, Object> summary = new LinkedHashMap<>();
         long calls = row == null ? 0 : toLong(row.get("calls"));
         long successCalls = row == null ? 0 : toLong(row.get("success_calls"));
+        long unknownCount = row == null ? 0 : toLong(row.get("unknown_count"));
+        long knownCount = row == null ? 0 : knownCountOf(row, calls, unknownCount);
         summary.put("calls", calls);
         summary.put("successCalls", successCalls);
         summary.put("successRate", calls == 0 ? 0
             : BigDecimal.valueOf(successCalls * 100.0 / calls).setScale(1, RoundingMode.HALF_UP));
         summary.put("avgLatencyMs", row == null ? 0
             : BigDecimal.valueOf(toLong(row.get("avg_latency_ms"))).longValue());
-        boolean costKnown = row == null || toLong(row.get("unknown_count")) <= 0;
-        BigDecimal totalCost = row == null ? BigDecimal.ZERO
-            : new BigDecimal(String.valueOf(row.get("cost"))).setScale(4, RoundingMode.HALF_UP);
-        summary.put("totalCost", costKnown ? totalCost : null);
+        boolean costKnown = row == null || unknownCount <= 0;
+        BigDecimal knownCost = row == null
+            ? BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP)
+            : scaledCost(row.get("cost"));
+        summary.put("totalCost", costKnown ? knownCost : null);
         summary.put("currency", "CNY");
         summary.put("costKnown", costKnown);
+        summary.put("knownCost", knownCost);
+        summary.put("knownCount", knownCount);
+        summary.put("unknownCount", unknownCount);
         out.put("summary", summary);
         return out;
     }
@@ -114,14 +120,62 @@ public class AiUsageAnalysisService {
         for (LocalDate d = r.begin(); !d.isAfter(r.end()); d = d.plusDays(1)) {
             String key = d.toString();
             Map<String, Object> row = byDay.get(key);
+            long calls = row == null ? 0 : toLong(row.get("calls"));
+            long unknownCount = row == null ? 0 : toLong(row.get("unknown_count"));
+            long knownCount = row == null ? 0 : knownCountOf(row, calls, unknownCount);
+            BigDecimal cost = row == null
+                ? BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP)
+                : scaledCost(row.get("cost"));
             Map<String, Object> day = new LinkedHashMap<>();
             day.put("day", key);
-            day.put("calls", row == null ? 0 : toLong(row.get("calls")));
-            day.put("cost", row == null ? BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP)
-                : new BigDecimal(String.valueOf(row.get("cost"))).setScale(4, RoundingMode.HALF_UP));
+            day.put("calls", calls);
+            day.put("cost", knownCount <= 0 && unknownCount > 0 ? null : cost);
+            day.put("knownCount", knownCount);
+            day.put("unknownCount", unknownCount);
             out.add(day);
         }
         return out;
+    }
+
+    /**
+     * 分组行统一口径：保留原字段（含 snake_case），补 camelCase 计数字段；
+     * 纯未知组（knownCount=0 且 unknownCount>0）金额置空，不能拿 0 元冒充免费。
+     */
+    private static List<Map<String, Object>> normalizeGroupRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>(row);
+            long calls = toLong(row.get("calls"));
+            long unknownCount = toLong(row.get("unknown_count"));
+            long knownCount = knownCountOf(row, calls, unknownCount);
+            BigDecimal cost = scaledCost(row.get("cost"));
+            item.put("cost", knownCount <= 0 && unknownCount > 0 ? null : cost);
+            item.put("knownCount", knownCount);
+            item.put("unknownCount", unknownCount);
+            out.add(item);
+        }
+        return out;
+    }
+
+    /** 汇总 / 分组行的已知行数：新 SQL 返回 known_count；旧响应没有该列时按 calls - unknown_count 兜底 */
+    private static long knownCountOf(Map<String, Object> row, long calls, long unknownCount) {
+        if (row != null && row.get("known_count") != null) {
+            return toLong(row.get("known_count"));
+        }
+        return Math.max(0L, calls - unknownCount);
+    }
+
+    private static BigDecimal scaledCost(Object value) {
+        if (value == null) {
+            return BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+        }
+        return new BigDecimal(String.valueOf(value)).setScale(4, RoundingMode.HALF_UP);
     }
 
     /** PG 数值列类型随驱动漂移（Long/BigDecimal/Integer）——统一转 long */

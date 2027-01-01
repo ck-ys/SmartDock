@@ -363,6 +363,49 @@ export interface AiUsageByOperatorVO {
   total: number;
 }
 
+/** Q7-1 用量分析汇总：总额未知时为 null/costKnown=false，已知消耗与缺价次数单独输出 */
+export interface AiUsageAnalysisSummary {
+  calls: number;
+  successCalls: number;
+  successRate: number;
+  avgLatencyMs: number;
+  totalCost: number | null;
+  currency: string;
+  costKnown: boolean;
+  knownCost: number;
+  knownCount: number;
+  unknownCount: number;
+}
+
+/** Q7-1 用量分析趋势行：纯未知日期 cost=null，真零价/空日 cost=0 */
+export interface AiUsageAnalysisTrendRow {
+  day: string;
+  calls: number;
+  cost: number | null;
+  knownCount: number;
+  unknownCount: number;
+}
+
+/** Q7-1 用量分析分组行（模型 / 用户 / 部门）：纯未知组 cost=null、knownCount=0 */
+export interface AiUsageAnalysisGroupRow {
+  calls: number;
+  cost: number | null;
+  knownCount: number;
+  unknownCount: number;
+  [key: string]: any;
+}
+
+/** Q7-1 用量分析响应（GET /ai-usage/analysis） */
+export interface AiUsageAnalysisVO {
+  beginDate: string;
+  endDate: string;
+  summary: AiUsageAnalysisSummary;
+  trend: AiUsageAnalysisTrendRow[];
+  modelShare: AiUsageAnalysisGroupRow[];
+  topUsers: AiUsageAnalysisGroupRow[];
+  deptShare: AiUsageAnalysisGroupRow[];
+}
+
 export interface AiModelPriceVO extends BaseEntity {
   priceId: number | string;
   tenantId: string;

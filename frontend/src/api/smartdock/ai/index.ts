@@ -23,6 +23,7 @@ import {
   AiProviderTemplateVO,
   AiUsageOverviewVO,
   AiUsageByOperatorVO,
+  AiUsageAnalysisVO,
   AssistantFullAccessTicketVO
 } from './types';
 
@@ -264,7 +265,7 @@ export const getAiUsageSummary = (params?: { tenantId?: string }): AxiosPromise<
   request({ url: '/ai-usage/summary', method: 'get', params });
 
 /** AI 缺口批 Q5/Q6：用量分析（趋势/模型占比/Top10 用户含部门/部门占比/汇总；平台管理员传 tenantId） */
-export const getAiUsageAnalysis = (params?: { beginDate?: string; endDate?: string; tenantId?: string }): AxiosPromise<any> =>
+export const getAiUsageAnalysis = (params?: { beginDate?: string; endDate?: string; tenantId?: string }): AxiosPromise<AiUsageAnalysisVO> =>
   request({ url: '/ai-usage/analysis', method: 'get', params });
 
 const PRICE_BASE = '/ai-model-price';
