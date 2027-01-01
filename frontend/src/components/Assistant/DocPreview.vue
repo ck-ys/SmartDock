@@ -86,7 +86,7 @@ let clockTimer: ReturnType<typeof setInterval> | null = null;
 const slidesState = ref<'idle' | 'queued' | 'running' | 'done'>('idle');
 const slidesError = ref('');
 const task = ref<ConversionTaskVo | null>(null);
-const failedTaskId = ref<number | null>(null);
+const failedTaskId = ref<ConversionTaskVo['id'] | null>(null);
 /** 结果 PDF 下载失败时只补下单一次，避免「文件真没了」时转圈重试 */
 let healTried = false;
 const clock = ref(Date.now());
@@ -129,15 +129,22 @@ function onOfficeError(): void {
 
 function setSlidesTask(t: ConversionTaskVo): void {
   task.value = t;
-  if (t.status === 'DONE') {
-    void openResult(t.resultPath);
-  } else if (t.status === 'FAILED' || t.status === 'CANCELED') {
-    slidesState.value = 'done';
-    slidesError.value = t.status === 'CANCELED' ? '这次转换被取消了，原件没有改动。' : (t.errorMessage || '转换失败，原件没有改动。');
-    failedTaskId.value = t.status === 'FAILED' ? Number(t.id) : null;
-  } else {
+  loading.value = false;
+  slidesError.value = '';
+  failedTaskId.value = null;
+  if (t.status === 'QUEUED' || t.status === 'RUNNING') {
     slidesState.value = t.status === 'RUNNING' ? 'running' : 'queued';
     startTimers();
+    return;
+  }
+  // 先停表，再读结果文件。下载耗时或缺少结果路径也不能继续轮询。
+  stopTimers();
+  slidesState.value = 'done';
+  if (t.status === 'DONE') {
+    void openResult(t.resultPath);
+  } else {
+    slidesError.value = t.status === 'CANCELED' ? '这次转换被取消了，原件没有改动。' : (t.errorMessage || '转换失败，原件没有改动。');
+    failedTaskId.value = t.id;
   }
 }
 
@@ -149,22 +156,28 @@ function startTimers(): void {
     return;
   }
   const mine = seq;
+  const id = String(task.value!.id);
+  let checking = false;
   pollTimer = setInterval(async () => {
-    if (mine !== seq) {
-      stopTimers();
-      return;
-    }
+    if (checking || mine !== seq) return;
+    checking = true;
     try {
-      const rows = await listConversionTasks(props.threadId);
-      if (mine !== seq) {
-        return;
-      }
-      const fresh = rows.find((r) => String(r.sourcePath).toLowerCase() === props.path.toLowerCase());
+      const rows = await listConversionTasks(props.threadId, props.path);
+      if (mine !== seq) return;
+      const fresh = rows.find((r) => String(r.id) === id);
       if (fresh) {
         setSlidesTask(fresh);
+      } else {
+        // 已补查但原任务不在会话列表中。不能一直等，更不能接管同名文件的另一件任务。
+        stopTimers();
+        loading.value = false;
+        slidesState.value = 'done';
+        slidesError.value = '这份文件没读出来，请稍后再试';
       }
     } catch {
       // 轮询失败等下一轮，不把任务判死
+    } finally {
+      checking = false;
     }
   }, 2000);
 }
@@ -190,7 +203,8 @@ async function openResult(resultPath: string | null): Promise<void> {
       error.value = '';
       return;
     }
-    pdfData.value = await blob.arrayBuffer();
+    const buffer = await blob.arrayBuffer();
+    if (mine === seq) pdfData.value = buffer;
   } catch (e) {
     if (mine !== seq) {
       return;
@@ -215,63 +229,61 @@ async function openResult(resultPath: string | null): Promise<void> {
         // 补下单也失败：下面按普通读取失败报
       }
     }
-    slidesError.value = await fileErrorMessage(e, '结果 PDF 没读出来，请再点一次这个 PPT');
+    const message = await fileErrorMessage(e, '结果 PDF 没读出来，请再点一次这个 PPT');
+    if (mine === seq) slidesError.value = message;
   }
 }
 
 async function retry(): Promise<void> {
-  if (failedTaskId.value == null) {
-    return;
-  }
+  const id = failedTaskId.value;
+  if (id == null) return;
+  const mine = ++seq;
+  failedTaskId.value = null;
   slidesError.value = '';
-  try {
-    await retryConversion(failedTaskId.value);
-    const rows = await listConversionTasks(props.threadId);
-    const fresh = rows.find((r) => Number(r.id) === failedTaskId.value);
-    failedTaskId.value = null;
-    if (fresh) {
-      setSlidesTask(fresh);
-    }
-  } catch (e) {
-    slidesError.value = await fileErrorMessage(e, '重试没成功，请稍后再试');
-  }
-}
-
-/** PPT：已经有做完的结果就直接显示；还在排队 / 转换中就轮询；都没有才下单 */
-async function openSlides(mine: number): Promise<void> {
-  const rows = await listConversionTasks(props.threadId);
-  if (mine !== seq) {
-    return;
-  }
-  const same = rows
-    .filter((r) => String(r.sourcePath).toLowerCase() === props.path.toLowerCase())
-    .sort((a, b) => (b.createTime ?? 0) - (a.createTime ?? 0));
-  const latest = same[0];
-  if (latest && latest.status === 'DONE' && latest.resultPath) {
-    task.value = latest;
-    await openResult(latest.resultPath);
-    return;
-  }
-  if (latest && (latest.status === 'QUEUED' || latest.status === 'RUNNING')) {
-    setSlidesTask(latest);
-    return;
-  }
   loading.value = true;
   try {
-    const r = await submitConversion(props.threadId, props.path, 'pdf');
-    if (mine !== seq) {
-      return;
-    }
-    loading.value = false;
-    setSlidesTask(r.task);
+    await retryConversion(id);
   } catch (e) {
-    if (mine !== seq) {
+    const message = await fileErrorMessage(e, '重试没成功，请稍后再试');
+    if (mine === seq) {
+      loading.value = false;
+      failedTaskId.value = id;
+      slidesError.value = message;
+    }
+    return;
+  }
+  if (mine !== seq) return;
+  // 重试已受理，刷新失败只能补查，不能再发一张转换单。
+  try {
+    const rows = await listConversionTasks(props.threadId, props.path);
+    if (mine !== seq) return;
+    const fresh = rows.find((r) => String(r.id) === String(id));
+    if (fresh) {
+      loading.value = false;
+      setSlidesTask(fresh);
       return;
     }
+  } catch {
+    // 继续查原任务。
+  }
+  if (mine === seq) startTimers();
+}
+
+/** PPT：已有任务直接显示其状态。失败或取消后只有用户点重试才回队。 */
+async function openSlides(mine: number): Promise<void> {
+  loading.value = true;
+  try {
+    const rows = await listConversionTasks(props.threadId, props.path);
+    if (mine !== seq) return;
+    const latest = rows.find((r) => r.sourcePath === props.path);
+    const current = latest ?? (await submitConversion(props.threadId, props.path, 'pdf')).task;
+    if (mine === seq) setSlidesTask(current);
+  } catch (e) {
+    const message = await fileErrorMessage(e, '现在转不了，可以下载原件用本机软件看');
+    if (mine !== seq) return;
     loading.value = false;
     slidesState.value = 'done';
-    // 后端把「没启用 / 没有工人 / 暂停接单」的原因写在 message 里，原样转给人看
-    slidesError.value = await fileErrorMessage(e, '现在转不了，可以下载原件用本机软件看');
+    slidesError.value = message;
   }
 }
 

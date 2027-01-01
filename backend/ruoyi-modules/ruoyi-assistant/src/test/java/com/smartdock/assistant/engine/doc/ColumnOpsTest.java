@@ -1,14 +1,17 @@
 package com.smartdock.assistant.engine.doc;
 
+import java.io.ByteArrayOutputStream;
 import java.util.Map;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,6 +48,64 @@ class ColumnOpsTest {
             // 样式索引不许掉
             assertEquals(styleBefore, c2.getCellStyle().getIndex(), "换了值样式索引也要保住");
         }
+    }
+
+    @Test
+    void replaceMap仅改命中的普通值且保留公式格式与复算能力() throws Exception {
+        byte[] in;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("报价");
+            sheet.createRow(0).createCell(1).setCellValue("价格");
+            sheet.createRow(1).createCell(0).setCellValue(50);
+            sheet.getRow(1).createCell(1).setCellFormula("A2*2");
+            sheet.createRow(2).createCell(1).setCellFormula("A2+50");
+            sheet.createRow(3).createCell(1).setCellValue(100);
+            sheet.getRow(3).createCell(0).setCellValue(100);
+            sheet.getRow(3).createCell(2).setCellFormula("A4");
+            sheet.createRow(4).createCell(1).setCellValue("待定");
+            sheet.createRow(5).createCell(1).setCellFormula("A2*3");
+            var money = wb.createCellStyle();
+            money.setDataFormat(wb.createDataFormat().getFormat("#,##0.00"));
+            for (int i = 1; i <= 3; i++) {
+                sheet.getRow(i).getCell(1).setCellStyle(money);
+            }
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            wb.write(bytes);
+            in = bytes.toByteArray();
+        }
+        byte[] original = in.clone();
+        EditResult result = engine.setColumn(in, "报价.xlsx",
+            new ColumnEdit(null, "价格", "replace_map", null, null, Map.of("100", "200"), null));
+
+        assertArrayEquals(original, in);
+        try (Workbook wb = Fixtures.openXlsx(result.bytes())) {
+            Sheet sheet = wb.getSheetAt(0);
+            Cell b2 = sheet.getRow(1).getCell(1);
+            Cell b3 = sheet.getRow(2).getCell(1);
+            Cell b4 = sheet.getRow(3).getCell(1);
+            assertEquals(CellType.FORMULA, b2.getCellType());
+            assertEquals(CellType.FORMULA, b3.getCellType());
+            assertEquals("A2*2", b2.getCellFormula());
+            assertEquals("A2+50", b3.getCellFormula());
+            assertEquals(100d, b2.getNumericCellValue());
+            assertEquals(100d, b3.getNumericCellValue());
+            assertEquals(CellType.NUMERIC, b4.getCellType());
+            assertEquals(200d, b4.getNumericCellValue());
+            for (int i = 1; i <= 3; i++) {
+                assertEquals("#,##0.00", sheet.getRow(i).getCell(1).getCellStyle().getDataFormatString());
+            }
+            assertEquals(100d, sheet.getRow(3).getCell(0).getNumericCellValue());
+            assertEquals("A4", sheet.getRow(3).getCell(2).getCellFormula());
+            assertEquals("待定", sheet.getRow(4).getCell(1).getStringCellValue());
+            assertEquals("A2*3", sheet.getRow(5).getCell(1).getCellFormula());
+            sheet.getRow(1).getCell(0).setCellValue(60);
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            assertEquals(120d, b2.getNumericCellValue());
+            assertEquals(110d, b3.getNumericCellValue());
+        }
+        assertEquals(1, result.changed());
+        assertEquals(2, result.skipped(), "未命中的公式和其它列都不计入");
+        assertTrue(result.summary().contains("跳过 2 格公式"), result.summary());
     }
 
     @Test

@@ -60,7 +60,7 @@ public class AssistantConversionInternalController {
     }
 
     public record HeartbeatBo(String workerId, String status, Long currentTaskId, Integer memUsedMb,
-                              Integer cpuPercent, Integer doneToday, String version, String message) {
+                              Integer cpuPercent, Integer doneToday, String version, String message, String leaseId) {
     }
 
     /**
@@ -69,8 +69,13 @@ public class AssistantConversionInternalController {
     @GetMapping("/claim")
     public Map<String, Object> claim(@RequestHeader(value = "X-Converter-Token", required = false) String header,
                                      @RequestParam("workerId") String workerId,
-                                     @RequestParam(value = "wait", defaultValue = "25") int wait) {
+                                     @RequestParam(value = "wait", defaultValue = "25") int wait,
+                                     @RequestParam(value = "leaseAware", defaultValue = "false") boolean leaseAware) {
         requireToken(header);
+        // 旧工人可以交回升级前已领的活，不能领走自己不会回传认领编号的新活。
+        if (!leaseAware) {
+            throw new ConversionException("LEASE", "请先升级转换工人");
+        }
         if (workerId == null || workerId.isBlank()) {
             throw new ConversionException("WORKER", "缺少工人标识");
         }
@@ -96,7 +101,7 @@ public class AssistantConversionInternalController {
                                          @RequestBody HeartbeatBo bo) {
         requireToken(header);
         service.heartbeat(bo.workerId(), bo.status(), bo.currentTaskId(), bo.memUsedMb(),
-            bo.cpuPercent(), bo.doneToday(), bo.version(), bo.message());
+            bo.cpuPercent(), bo.doneToday(), bo.version(), bo.message(), bo.leaseId());
         return Map.of("ok", true);
     }
 
@@ -105,9 +110,10 @@ public class AssistantConversionInternalController {
     public void source(@RequestHeader(value = "X-Converter-Token", required = false) String header,
                        @PathVariable("id") Long id,
                        @RequestParam("workerId") String workerId,
+                       @RequestParam(value = "leaseId", required = false) String leaseId,
                        jakarta.servlet.http.HttpServletResponse response) throws IOException {
         requireToken(header);
-        Path file = service.sourceOf(id, workerId);
+        Path file = service.sourceOf(id, AssistantConversionService.leaseOwner(workerId, leaseId));
         response.setStatus(HttpStatus.OK.value());
         response.setContentType(contentTypeOf(file.getFileName().toString()));
         response.setHeader("X-Content-Type-Options", "nosniff"); // 与会话文件下载口同一道防嗅探
@@ -122,15 +128,17 @@ public class AssistantConversionInternalController {
     public Map<String, Object> complete(@RequestHeader(value = "X-Converter-Token", required = false) String header,
                                         @PathVariable("id") Long id,
                                         @RequestParam("workerId") String workerId,
+                                        @RequestParam(value = "leaseId", required = false) String leaseId,
                                         @RequestPart("file") MultipartFile file) throws IOException {
         requireToken(header);
+        String owner = AssistantConversionService.leaseOwner(workerId, leaseId);
         long limit = service.maxResultBytes(id);
         if (file.getSize() > limit) {
             // 先看声明的大小再读内容：超限的根本不往堆里搬（multipart 上限 500 MB 比这里宽得多）。
             // 上限跟着会话文件夹走（默认 10 MB），不是写死的 200 MB——10–200 MB 的结果原来照样整个读进堆
-            return completeBody(service.rejectOversized(id, workerId));
+            return completeBody(service.rejectOversized(id, owner));
         }
-        return completeBody(service.complete(id, workerId, file.getBytes()));
+        return completeBody(service.complete(id, owner, file.getBytes()));
     }
 
     private static Map<String, Object> completeBody(AssistantConversionService.CompleteResult r) {
@@ -140,7 +148,7 @@ public class AssistantConversionInternalController {
         return body;
     }
 
-    public record FailBo(String workerId, String code, String message) {
+    public record FailBo(String workerId, String code, String message, String leaseId) {
     }
 
     @PostMapping("/{id}/fail")
@@ -148,7 +156,8 @@ public class AssistantConversionInternalController {
                                     @PathVariable("id") Long id,
                                     @RequestBody FailBo bo) {
         requireToken(header);
-        String status = service.fail(id, bo.workerId(), bo.code(), bo.message());
+        String owner = AssistantConversionService.leaseOwner(bo.workerId(), bo.leaseId());
+        String status = service.fail(id, owner, bo.code(), bo.message());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", !status.isEmpty());
         body.put("status", status);

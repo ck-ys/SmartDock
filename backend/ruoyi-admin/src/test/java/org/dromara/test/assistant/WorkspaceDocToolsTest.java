@@ -419,6 +419,72 @@ class WorkspaceDocToolsTest {
     }
 
     @Test
+    void replaceMapFormulaCountReachesTheConfirmationAndTheSavedResult() throws Exception {
+        byte[] original;
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            var sheet = wb.createSheet("报价");
+            sheet.createRow(0).createCell(1).setCellValue("价格");
+            sheet.createRow(1).createCell(1).setCellFormula("50*2");
+            sheet.createRow(2).createCell(1).setCellFormula("2*50");
+            sheet.createRow(3).createCell(1).setCellValue(100);
+            sheet.createRow(4).createCell(1).setCellValue("待定");
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            wb.write(bytes);
+            original = upload("报价.xlsx", bytes.toByteArray());
+        }
+        DocRequest request = DocRequest.of("set_column", "报价.xlsx").outLabel("调价")
+            .column("价格").columnOp("replace_map").mapping("{\"100\":\"200\"}");
+        JsonNode card = json(tools.plan(request));
+        assertEquals(1, store.list().size(), "确认前不写文件");
+        JsonNode saved = json(tools.run(request));
+        for (JsonNode out : List.of(card, saved)) {
+            assertTrue(out.path("ok").asBoolean(), out.toString());
+            assertEquals(1, out.path("changed").asInt(), out.toString());
+            assertEquals(2, out.path("skipped").asInt(), out.toString());
+            assertEquals(List.of("价格", "100", "100", "200", "待定"), JSON.convertValue(out.path("preview"), List.class));
+        }
+        assertTrue(card.path("summary").asText().contains("跳过 2 格公式"), card.toString());
+        assertTrue(saved.path("message").asText().contains("跳过 2 格公式"), saved.toString());
+        assertArrayEquals(original, store.rawBytes("报价.xlsx", null));
+        assertEquals("200.0", sheetCell(store.sessionDir().resolve("报价-调价.xlsx"), "报价", 3, 1));
+    }
+
+    @Test
+    void replaceMapFormulaOnlyHitsAreExplainedWithoutSavingACopy() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            var sheet = wb.createSheet("状态");
+            sheet.createRow(0).createCell(0).setCellValue("说明");
+            sheet.createRow(1).createCell(0).setCellFormula("\"待定\"");
+            sheet.createRow(2).createCell(0).setCellValue("完成");
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            wb.write(bytes);
+            upload("状态.xlsx", bytes.toByteArray());
+        }
+        DocRequest request = DocRequest.of("set_column", "状态.xlsx").outLabel("调整")
+            .column("说明").columnOp("replace_map").mapping("{\"待定\":\"确认\"}");
+        for (JsonNode out : List.of(json(tools.plan(request)), json(tools.run(request)))) {
+            assertFalse(out.path("ok").asBoolean(), out.toString());
+            assertEquals("DENIED", out.path("errorType").asText());
+            assertTrue(out.path("message").asText().contains("跳过 1 格公式"), out.toString());
+            assertFalse(out.path("message").asText().contains("数字格"), out.toString());
+        }
+        assertEquals(1, store.list().size());
+    }
+
+    @Test
+    void replaceMapNoMatchReportsTheLookupMissInsteadOfANumericError() throws Exception {
+        byte[] original = upload("费用.xlsx", xlsx());
+        JsonNode out = json(tools.run(DocRequest.of("set_column", "费用.xlsx").outLabel("改名")
+            .column("部门").columnOp("replace_map").mapping("{\"差旅\":\"出差\"}")));
+        assertFalse(out.path("ok").asBoolean(), out.toString());
+        String message = out.path("message").asText();
+        assertTrue(message.contains("没找到") && message.contains("对照表"), message);
+        assertFalse(message.contains("数字格") || message.contains("公式"), message);
+        assertEquals(1, store.list().size());
+        assertArrayEquals(original, store.rawBytes("费用.xlsx", null));
+    }
+
+    @Test
     void aColumnWithNothingToComputeProducesNoFileAndSaysSo() throws Exception {
         upload("费用.xlsx", xlsx());
 

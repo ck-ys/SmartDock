@@ -39,13 +39,15 @@ public class AssistantConversionController extends BaseController {
 
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/tasks")
-    public R<List<AssistantConversionService.TaskVo>> tasks(@RequestParam("threadId") String threadId) {
-        return R.ok(service.listThread(tenantId(), LoginHelper.getUserId(), threadId));
+    public R<List<AssistantConversionService.TaskVo>> tasks(@RequestParam("threadId") String threadId,
+                                                            @RequestParam(value = "path", required = false) String path) {
+        return R.ok(path == null ? service.listThread(tenantId(), LoginHelper.getUserId(), threadId)
+            : service.listForPreview(tenantId(), LoginHelper.getUserId(), threadId, path));
     }
 
     /**
      * 网页端「点 PPT 预览」下单（设计页 §10.1；走与助手工具同一套 service.submit）。
-     * 同一个文件重复点只回同一张单子；失败单会重回队列。
+     * 重开只返回原任务，失败或取消后须本人另点重试。
      */
     public record SubmitBo(String threadId, String path, String target) {
     }
@@ -71,7 +73,7 @@ public class AssistantConversionController extends BaseController {
         return R.ok();
     }
 
-    /** 失败重试：同一张任务单次数清零再排队（不重复建单） */
+    /** 本人明确重试失败或取消的任务，沿用原任务号和累计尝试次数。 */
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/{id}/retry")
     public R<Void> retry(@PathVariable("id") Long id) {

@@ -4,7 +4,7 @@ name: smartdock
 # 云上正式栈默认起核心五件；--profile tools 起 OpenSandbox（沙箱服务）；--profile conversion 起文档转换。
 # 首次启动前：先按固定提交打出交付包（backend jar + frontend dist + deploy 配方）。
 # PostgreSQL 首次初始化自动按文件名序执行挂进 /docker-entrypoint-initdb.d 的基线：
-# 00 扩展 + 01..04 基线 + 06/07 业务表 + 08 迁移合并版。
+# 00 扩展 + 01..04 基线 + 06/07 业务表 + 08 迁移合并版 + 09 完成标志（只写 PGDATA，不写业务表）。
 # 05 演示数据（admin/admin123 等）**默认不挂进 initdb**：生产首装用「首次启动」页 +
 # SMARTDOCK_BOOTSTRAP_TOKEN 建第一个负责人（owner）；要演示数据时手工执行
 #   docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql
@@ -44,6 +44,7 @@ services:
       - ./sql/initdb/06_profile_protocol.sql:/docker-entrypoint-initdb.d/06_profile_protocol.sql:ro
       - ./sql/initdb/07_analytics.sql:/docker-entrypoint-initdb.d/07_analytics.sql:ro
       - ./sql/initdb/08_migrations.sql:/docker-entrypoint-initdb.d/08_migrations.sql:ro
+      - ./sql/initdb/09_initdb_complete.sh:/docker-entrypoint-initdb.d/09_initdb_complete.sh:ro
       # 演示数据留一份在容器里，要演示时手工 psql -f（见文件头注释）
       - ./sql/initdb/05_demo_data.optional.sql:/opt/smartdock/demo/05_demo_data.optional.sql:ro
     healthcheck:

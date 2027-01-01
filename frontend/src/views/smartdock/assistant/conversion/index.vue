@@ -194,7 +194,8 @@ import {
   adminRetryConversion,
   getConversionOverview,
   setConversionPaused,
-  type ConversionAdminVo
+  type ConversionAdminVo,
+  type ConversionTaskId
 } from '@/api/smartdock/assistant/conversion';
 import { fileErrorMessage } from '@/api/smartdock/assistant/fileErrorMessage';
 import { isBusinessErrorCode } from '@/utils/businessError';
@@ -299,7 +300,7 @@ async function togglePause() {
   }
 }
 
-async function retry(id: number) {
+async function retry(id: ConversionTaskId) {
   try {
     await adminRetryConversion(id);
     ElMessage.success('已重新排队');
@@ -309,7 +310,7 @@ async function retry(id: number) {
   }
 }
 
-async function cancel(id: number) {
+async function cancel(id: ConversionTaskId) {
   // 排队中的任务点一下「取消」就作废了：先问一句（第二轮多审代 m4 席 P2-4 留下的一半）。
   // 这里的动作本身就是「取消」，所以两个按钮不能叫「取消 / 取消」：确认键写明「取消这一单」，退出键是「先不取消」
   try {

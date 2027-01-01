@@ -172,7 +172,7 @@ class ClaimTests(WorkerTestCase):
         self.assertEqual(worker.claim(), task)
 
         call = self.fake.to(worker.PATHS["claim"])[0]
-        self.assertEqual(call.params, {"workerId": "worker-test", "wait": 25})
+        self.assertEqual(call.params, {"workerId": "worker-test", "wait": 25, "leaseAware": "true"})
         self.assertEqual(call.headers, {"X-Converter-Token": "test-token"})
         self.assertEqual(call.timeout, 40)
 
@@ -446,7 +446,7 @@ class ProcessTests(WorkerTestCase):
         """把四步换成假的并记录调用顺序；返回 (顺序表, 各步的 mock)。"""
         order = []
 
-        def dl(task_id, dest):
+        def dl(task_id, dest, lease_id=None):
             order.append("download")
             Path(dest).write_bytes(b"abc")
             return 3 if download is None else download
@@ -464,11 +464,11 @@ class ProcessTests(WorkerTestCase):
             out.write_bytes(b"%PDF-1.4\nhi")
             return str(out)
 
-        def done(task_id, pdf):
+        def done(task_id, pdf, lease_id=None):
             order.append("done")
             return "DONE"
 
-        def fail(task_id, code, message):
+        def fail(task_id, code, message, lease_id=None):
             order.append(("fail", code, message))
 
         mocks = (mock.patch.object(worker, "download_source", dl),
@@ -480,6 +480,29 @@ class ProcessTests(WorkerTestCase):
             m.start()
             self.addCleanup(m.stop)
         return order
+
+    def test_two_claims_by_the_same_worker_echo_only_their_own_lease(self):
+        beats = []
+        task = {**self.task, "sourceName": "brief.ppt", "attempt": 1}
+        self.fake.add("GET", worker.PATHS["source"] % 42, FakeResponse(chunks=[b"abc"]),
+                      on_call=lambda _: beats.append(worker.heartbeat_payload()))
+        self.fake.add("POST", worker.PATHS["complete"] % 42, FakeResponse(json_data={"ok": True, "status": "DONE"}))
+        self.fake.add("POST", worker.PATHS["fail"] % 42, FakeResponse(json_data={"ok": True, "status": "FAILED"}))
+        self.patch("convert", lambda _src, _dir: self.write("brief.pdf", b"%PDF-ok"))
+
+        worker.process({**task, "leaseId": "2138630000000000999"})
+        worker.process({**task, "leaseId": "2138630000000001301", "sourceName": "bad.docx"})
+
+        self.assertEqual(beats[0]["currentTaskId"], 42)
+        self.assertEqual(beats[0]["workerId"], "worker-test")
+        self.assertEqual(beats[0].get("leaseId"), "2138630000000000999")
+        for key in ("source", "complete"):
+            params = self.fake.to(worker.PATHS[key] % 42)[0].params
+            self.assertEqual(params, {"workerId": "worker-test", "leaseId": "2138630000000000999"})
+        failure = self.fake.to(worker.PATHS["fail"] % 42)[0].json
+        self.assertEqual(failure.get("leaseId"), "2138630000000001301")
+        self.assertEqual(failure["workerId"], "worker-test")
+        self.assertIsNone(worker.heartbeat_payload().get("leaseId"))
 
     def test_happy_path_counts_the_job_and_cleans_up(self):
         order = self.instrument()
@@ -512,7 +535,7 @@ class ProcessTests(WorkerTestCase):
     def test_source_name_is_flattened_to_its_file_name(self):
         dests = []
 
-        def dl(task_id, dest):
+        def dl(task_id, dest, lease_id=None):
             dests.append(dest)
             return 3
         self.instrument(download=3)
@@ -600,7 +623,7 @@ class HeartbeatTests(WorkerTestCase):
     def test_payload_matches_what_the_admin_page_shows(self):
         worker._state.update(status="BUSY", task=42, done=3, message="季度汇报.pptx")
         payload = worker.heartbeat_payload()
-        self.assertEqual(set(payload), {"workerId", "status", "currentTaskId", "memUsedMb",
+        self.assertEqual(set(payload), {"workerId", "status", "currentTaskId", "leaseId", "memUsedMb",
                                         "cpuPercent", "doneToday", "version", "message"})
         self.assertEqual(payload["workerId"], "worker-test")
         self.assertEqual(payload["status"], "BUSY")
@@ -652,7 +675,7 @@ class CleanupAndBoundaryPins(WorkerTestCase):
         # W2：失败的活也要把临时工作目录（conv-*）删掉
         task = {"taskId": 42, "sourceName": "a.pptx", "sourceBytes": 3}
 
-        def download(task_id, dest):
+        def download(task_id, dest, lease_id=None):
             Path(dest).write_bytes(b"abc")
             return 3
 

@@ -55,7 +55,7 @@ public class AssistantConversionTask implements Serializable {
 
     private Integer maxAttempts;
 
-    /** 工人标识（租约主人）；回写完成 / 失败必须带它 */
+    /** 本次认领的租约主人，由工人标识和本次认领编号共同确定。 */
     private String leaseOwner;
 
     private LocalDateTime leaseUntil;

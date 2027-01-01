@@ -1122,7 +1122,7 @@ async function refreshConversions(): Promise<void> {
   }
 }
 
-async function retryConv(id: number): Promise<void> {
+async function retryConv(id: ConversionTaskVo['id']): Promise<void> {
   try {
     await retryConversion(id);
     await refreshConversions();

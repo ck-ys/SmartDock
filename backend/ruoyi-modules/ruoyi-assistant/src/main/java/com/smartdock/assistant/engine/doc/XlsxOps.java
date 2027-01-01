@@ -404,6 +404,11 @@ final class XlsxOps {
             if (key == null) {
                 return null;
             }
+            // 解析时已识别 <f>。缓存值只用来统计命中的公式，不能用对照表里的新值覆盖公式。
+            if (hasFormula) {
+                skipped++;
+                return null;
+            }
             String newVal = map.get(key);
             if (numericLiteral && parsesAsNumber(newVal)) {
                 changed++;
@@ -973,7 +978,7 @@ final class XlsxOps {
                 + " 个（公式 / 文本 / 空单元格不动）";
             case "multiply" -> where + "乘以 " + by + "：改 " + changed + " 个单元格，跳过 " + skipped
                 + " 个（公式 / 文本 / 空单元格不动）";
-            case "replace_map" -> where + "按对照表替换：改 " + changed + " 个单元格";
+            case "replace_map" -> where + "按对照表替换：改 " + changed + " 个单元格，跳过 " + skipped + " 格公式";
             default -> where + "表头改为「" + newHeader + "」";
         };
     }

@@ -22,7 +22,7 @@ public class PricingPublishDiffVo implements Serializable {
 
     private String tenantId;
 
-    /** 是否已实际覆盖（仅当 confirm=true 且未被缺成本阻断时为 true；发布只覆盖当前租户显式价，不触发全租户重算） */
+    /** 当前租户已确认发布且全部写入成功。发生并发冲突时为 false，实际更新数见 updated。 */
     private Boolean applied;
 
     /** 实际更新的模型行数 */

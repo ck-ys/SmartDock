@@ -1,20 +1,33 @@
 package com.smartdock.controller;
 
+import com.baomidou.lock.DefaultLockFailureStrategy;
+import com.baomidou.lock.DefaultLockKeyBuilder;
+import com.baomidou.lock.LockInfo;
+import com.baomidou.lock.LockTemplate;
 import com.baomidou.lock.annotation.Lock4j;
+import com.baomidou.lock.aop.LockInterceptor;
+import com.baomidou.lock.executor.LockExecutor;
+import com.baomidou.lock.spring.boot.autoconfigure.Lock4jProperties;
 import com.smartdock.aibilling.service.BillingMetricsService;
 import com.smartdock.aibilling.service.IAiModelRateService;
 import com.smartdock.aibilling.service.PricingCenterService;
 import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.service.IAiCreditService;
+import org.aopalliance.intercept.MethodInvocation;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.handle.TenantKeyPrefixHandler;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -33,9 +46,8 @@ import static org.mockito.Mockito.when;
  *
  * <p>旧页面下线后这三个接口仍挂在网关下：只要角色被误授 {@code smartdock:aicredit:plan-edit}，
  * 租户管理员就能改全租户扣分口径；且它们没有跨节点互斥，两个运维同时保存会互相覆盖。
- * 本测试用「非平台管理员直接调 controller」复现越权（旧实现放行，红），并要求三个方法
- * 都带 {@code @Lock4j(key='pricing-center-write')}（与定价中心写入口同锁，跨入口写 ai_credit_plan 互斥）——
- * 删锁或另起新键都会当场红，而不是靠 review 记得。</p>
+ * 本测试用「非平台管理员直接调 controller」复现越权（旧实现放行，红），并要求三个旧接口、
+ * 定价中心六个写入口和模型新增、编辑共用同一把锁。只比对 keys 会漏掉 Lock4j 的默认类名和方法名前缀。</p>
  *
  * @author smartdock
  */
@@ -44,8 +56,6 @@ class AiCreditControllerLegacyWriteGuardTest {
 
     private static final long TENANT_ADMIN_USER_ID = 6201L;
     private static final long PLATFORM_ADMIN_USER_ID = 1L;
-    /** 与 PricingCenterService 写入口（save/publish/plan/applyPending）同一把锁：两入口并发改套餐必须互斥 */
-    private static final String LEGACY_LOCK_KEY = "'pricing-center-write'";
 
     private final IAiCreditService creditService = mock(IAiCreditService.class);
     private final BillingMetricsService metricsService = mock(BillingMetricsService.class);
@@ -122,16 +132,51 @@ class AiCreditControllerLegacyWriteGuardTest {
     }
 
     @Test
-    void 三个旧写接口都必须带统一旧写锁() throws Exception {
-        assertLegacyLock(AiCreditController.class.getMethod("savePlan", AiCreditPlanBo.class));
-        assertLegacyLock(AiCreditController.class.getMethod("changePlanStatus", Long.class, String.class));
-        assertLegacyLock(AiCreditController.class.getMethod("updateModelMultiplier", Long.class, BigDecimal.class));
-    }
+    void 定价和模型新增编辑经真实拦截器生成同一个锁名() throws Throwable {
+        List<String> names = new ArrayList<>();
+        LockTemplate capture = new LockTemplate() {
+            @Override
+            public LockInfo lock(String key, long expire, long wait, Class<? extends LockExecutor> executor) {
+                names.add(key);
+                return new LockInfo(key, "test", expire, wait, 1, null, null);
+            }
 
-    private static void assertLegacyLock(Method method) {
-        Lock4j lock = method.getAnnotation(Lock4j.class);
-        assertThat(lock).as(method.getName() + " 缺少 @Lock4j：旧写接口必须跨节点互斥").isNotNull();
-        assertThat(lock.keys()).as(method.getName() + " 的锁键")
-            .containsExactly(LEGACY_LOCK_KEY);
+            @Override
+            public boolean releaseLock(LockInfo info) {
+                return true;
+            }
+        };
+        LockInterceptor interceptor = new LockInterceptor(capture,
+            new ArrayList<>(List.of(new DefaultLockKeyBuilder(new DefaultListableBeanFactory()))),
+            new ArrayList<>(List.of(new DefaultLockFailureStrategy())), new Lock4jProperties());
+        interceptor.afterPropertiesSet();
+        List<String> methods = new ArrayList<>();
+        for (Object target : List.of(controller, pricingCenterService, mock(AiConfigController.class))) {
+            for (Method method : target.getClass().getDeclaredMethods()) {
+                if (!method.isAnnotationPresent(Lock4j.class)) {
+                    continue;
+                }
+                methods.add(method.getName());
+                MethodInvocation invocation = mock(MethodInvocation.class);
+                when(invocation.getThis()).thenReturn(target);
+                when(invocation.getMethod()).thenReturn(method);
+                when(invocation.getArguments()).thenReturn(new Object[method.getParameterCount()]);
+                interceptor.invoke(invocation);
+            }
+        }
+        assertThat(methods).containsExactlyInAnyOrder("savePlan", "changePlanStatus", "updateModelMultiplier",
+            "save", "cancelPending", "publish", "applyPending", "savePlan", "changePlanStatus", "add", "edit");
+        assertThat(names).hasSize(11).allMatch(key -> key.contains("pricing-center-write"));
+        assertThat(names.stream().distinct()).hasSize(1);
+        // Redisson 还会经过租户前缀映射。后台切租户、旧接口和无登录调度必须拿到同一把锁。
+        TenantKeyPrefixHandler mapper = new TenantKeyPrefixHandler("app");
+        try (MockedStatic<TenantHelper> tenant = mockStatic(TenantHelper.class)) {
+            String scheduler = mapper.map(names.getFirst());
+            for (String tenantId : List.of("t-a", "t-b")) {
+                tenant.when(TenantHelper::getTenantId).thenReturn(tenantId);
+                assertThat(mapper.map("ordinary")).isEqualTo("app:" + tenantId + ":ordinary");
+                assertThat(names).extracting(mapper::map).containsOnly(scheduler);
+            }
+        }
     }
 }

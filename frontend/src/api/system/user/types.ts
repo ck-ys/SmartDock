@@ -63,6 +63,8 @@ export interface UserVO extends BaseEntity {
   deptName: string;
   /** 部门全路径名(父级/本级, 如 "综合管理部 / 信息技术部"), 仅个人中心接口返回 */
   deptFullName?: string;
+  /** 详情返回库中的标记，普通编辑不回传。 */
+  pwdChangeRequired?: '0' | '1' | null;
   roles: RoleVO[];
   roleIds: any;
   postIds: any;

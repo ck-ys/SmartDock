@@ -1,6 +1,7 @@
 package com.smartdock.aibilling.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -237,15 +238,19 @@ public class PricingConfigStore {
     /* ================= sys_config 读写（平台行，显式 tenant_id） ================= */
 
     public String getConfigValue(String key) {
+        SysConfig row = getConfig(key);
+        return row == null ? null : row.getConfigValue();
+    }
+
+    SysConfig getConfig(String key) {
         if (key == null || key.isBlank()) {
             return null;
         }
-        SysConfig row = TenantHelper.ignore(() -> sysConfigMapper.selectOne(
+        return TenantHelper.ignore(() -> sysConfigMapper.selectOne(
             new LambdaQueryWrapper<SysConfig>()
                 .eq(SysConfig::getTenantId, PLATFORM_TENANT_ID)
                 .eq(SysConfig::getConfigKey, key)
                 .last("limit 1")));
-        return row == null ? null : row.getConfigValue();
     }
 
     /** 平台租户下全部定价配置行（含 .pending） */
@@ -278,8 +283,26 @@ public class PricingConfigStore {
         return out;
     }
 
-    /** 写/改平台配置行（显式 tenant_id='000000'；键长 ≤100、值长度 ≤500，超限返回可读 400） */
-    public void upsertConfig(String key, String value, String configName, String remark) {
+    /** 同一预约键可重复保存同样内容，每次保存都分配新编号，避免旧扫描结果认错版本。 */
+    private static LambdaQueryWrapper<SysConfig> pendingVersion(SysConfig expected) {
+        return new LambdaQueryWrapper<SysConfig>()
+            .eq(SysConfig::getTenantId, PLATFORM_TENANT_ID)
+            .eq(SysConfig::getConfigKey, expected.getConfigKey())
+            .eq(SysConfig::getConfigId, expected.getConfigId())
+            .eq(SysConfig::getConfigValue, expected.getConfigValue());
+    }
+
+    /** 调用方在事务中领取，持有行锁至清理、留痕提交。配置被替换或取消则不能再套用。 */
+    boolean lockPending(SysConfig expected) {
+        return TenantHelper.ignore(() -> sysConfigMapper.selectOne(pendingVersion(expected).last("FOR UPDATE"))) != null;
+    }
+
+    boolean deletePending(SysConfig expected) {
+        return TenantHelper.ignore(() -> sysConfigMapper.delete(pendingVersion(expected))) == 1;
+    }
+
+    /** 写/改平台配置行，返回是否覆盖已有记录。 */
+    public boolean upsertConfig(String key, String value, String configName, String remark) {
         if (key == null || key.isBlank()) {
             throw new ServiceException("配置键不能为空", 400);
         }
@@ -289,30 +312,31 @@ public class PricingConfigStore {
         if (value != null && value.length() > 500) {
             throw new ServiceException("配置值长度不能超过 500 字符", 400);
         }
-        TenantHelper.ignore(() -> {
-            SysConfig existing = sysConfigMapper.selectOne(new LambdaQueryWrapper<SysConfig>()
-                .eq(SysConfig::getTenantId, PLATFORM_TENANT_ID)
-                .eq(SysConfig::getConfigKey, key)
-                .last("limit 1"));
-            if (existing != null) {
-                SysConfig patch = new SysConfig();
-                patch.setConfigId(existing.getConfigId());
-                patch.setConfigValue(value);
-                sysConfigMapper.updateById(patch);
-            } else {
-                SysConfig row = new SysConfig();
-                row.setConfigId(IdWorker.getId());
-                row.setTenantId(PLATFORM_TENANT_ID);
-                row.setConfigKey(key);
-                row.setConfigValue(value);
-                row.setConfigType("N");
-                String name = configName == null || configName.isBlank() ? key : configName;
-                row.setConfigName(name.length() > MAX_KEY_LENGTH ? name.substring(0, MAX_KEY_LENGTH) : name);
-                row.setRemark(remark);
-                sysConfigMapper.insert(row);
+        boolean pending = key.endsWith(PENDING_SUFFIX);
+        boolean replaced = pending && deleteConfig(key);
+        SysConfig existing = pending ? null : getConfig(key);
+        if (existing != null) {
+            SysConfig patch = new SysConfig();
+            patch.setConfigId(existing.getConfigId());
+            patch.setConfigValue(value);
+            if (TenantHelper.ignore(() -> sysConfigMapper.updateById(patch)) != 1) {
+                throw new ServiceException("定价配置写入冲突，请刷新后重试", 409);
             }
-            return null;
-        });
+            return true;
+        }
+        SysConfig row = new SysConfig();
+        row.setConfigId(IdWorker.getId());
+        row.setTenantId(PLATFORM_TENANT_ID);
+        row.setConfigKey(key);
+        row.setConfigValue(value);
+        row.setConfigType("N");
+        String name = configName == null || configName.isBlank() ? key : configName;
+        row.setConfigName(name.length() > MAX_KEY_LENGTH ? name.substring(0, MAX_KEY_LENGTH) : name);
+        row.setRemark(remark);
+        if (TenantHelper.ignore(() -> sysConfigMapper.insert(row)) != 1) {
+            throw new ServiceException("定价配置写入冲突，请刷新后重试", 409);
+        }
+        return replaced;
     }
 
     /** 删除平台配置行（显式 tenant_id='000000'）；返回是否删到行 */
@@ -1290,7 +1314,6 @@ public class PricingConfigStore {
             if (p == null || m == null) {
                 continue;
             }
-            // D06：与发布 / 重算共用同一套跳过判定（手工按次、正成本显式免费），避免预览说会变发布却跳过
             if (isManualPricingOverride(config, proposed, p, m)) {
                 continue;
             }
@@ -1661,8 +1684,8 @@ public class PricingConfigStore {
     }
 
     /**
-     * 预览 / 发布 / 重算共用的跳过判定（D06）：按次计费（PER_CALL）与正成本模型上的显式免费（FREE）
-     * 是租户手工选择，自动改价必须跳过；缺成本由调用方用 {@link #computeNewPrice} 的 missing 判定。
+     * 预览、发布、重算共用。免费行只有仍保持系统写入的版本和三项零价才可重算，
+     * 不用当前成本猜历史来源，尤其不能在零成本重算时把人工免费改标为自动免费。
      */
     public static boolean isManualPricingOverride(AiConfig row, Snapshot snap, String provider, String modelName) {
         if (row == null || snap == null) {
@@ -1672,11 +1695,44 @@ public class PricingConfigStore {
         if (AiCreditPricing.MODE_PER_CALL.equals(mode)) {
             return true;
         }
-        if (AiCreditPricing.MODE_FREE.equals(mode)) {
-            PricingCenterMath.CostValue cost = snap.cost(provider, modelName);
-            return cost != null && !isZeroCost(cost);
+        // 自动转回按量时会清掉来源。仍带旧免费版本的按量价是管理员接手后写的。
+        if (AiCreditPricing.MODE_TOKEN.equals(mode) && row.getCreditAutoFreeVersion() != null) {
+            return true;
         }
-        return false;
+        if (AiCreditPricing.MODE_FREE.equals(mode)) {
+            if (snap.cost(provider, modelName) == null) {
+                return false; // 沿用缺成本提示和发布阻断
+            }
+            Long version = row.getCreditPriceVersion();
+            return version == null || version <= 0 || !version.equals(row.getCreditAutoFreeVersion())
+                || !sameNumber(row.getCreditInputPerMillion(), BigDecimal.ZERO)
+                || !sameNumber(row.getCreditCachedInputPerMillion(), BigDecimal.ZERO)
+                || !sameNumber(row.getCreditOutputPerMillion(), BigDecimal.ZERO)
+                || row.getCreditPerCall() != null;
+        }
+        return mode == null && AiCreditPricing.isLegacyFixedFree(row.getBillingMode(), row.getUnitPricePerCall());
+    }
+
+    /** 自动免费后手工接管的价格须保留来源。管理员清空积分价后才重新跟随系统。 */
+    public static LambdaUpdateWrapper<AiConfig> manualPriceWrite(AiConfig row, String mode) {
+        boolean manualRate = AiCreditPricing.MODE_TOKEN.equals(mode) || AiCreditPricing.MODE_PER_CALL.equals(mode);
+        return versionedPriceWrite(row.getTenantId(), row)
+            .set(AiConfig::getCreditAutoFreeVersion, manualRate ? row.getCreditAutoFreeVersion() : null);
+    }
+
+    public static LambdaUpdateWrapper<AiConfig> priceWrite(String tenantId, AiConfig row, boolean automaticFree) {
+        Long freeVersion = automaticFree ? Math.incrementExact(Objects.requireNonNullElse(row.getCreditPriceVersion(), 0L)) : null;
+        return versionedPriceWrite(tenantId, row).set(AiConfig::getCreditAutoFreeVersion, freeVersion);
+    }
+
+    /** 所有积分价写入按租户和已读版本更新，同值手工保存也递增版本。 */
+    private static LambdaUpdateWrapper<AiConfig> versionedPriceWrite(String tenantId, AiConfig row) {
+        long version = Objects.requireNonNullElse(row.getCreditPriceVersion(), 0L);
+        return new LambdaUpdateWrapper<AiConfig>()
+            .eq(AiConfig::getTenantId, tenantId)
+            .eq(AiConfig::getConfigId, row.getConfigId())
+            .eq(AiConfig::getCreditPriceVersion, version)
+            .set(AiConfig::getCreditPriceVersion, Math.incrementExact(version));
     }
 
     /** D10：积分价 = ROUND_HALF_UP(cost × multiplier × 100)，乘法后超 long 或为负即视为溢出 */

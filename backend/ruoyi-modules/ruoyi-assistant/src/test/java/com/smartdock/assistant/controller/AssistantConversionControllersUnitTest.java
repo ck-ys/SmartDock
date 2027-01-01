@@ -125,7 +125,7 @@ class AssistantConversionControllersUnitTest {
         when(service.rejectOversized(7L, "w-1"))
             .thenReturn(new AssistantConversionService.CompleteResult(false, "FAILED"));
 
-        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", declaredSizeOnly(LIMIT + 1));
+        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", null, declaredSizeOnly(LIMIT + 1));
 
         assertEquals(false, body.get("ok"));
         assertEquals("FAILED", body.get("status"));
@@ -140,7 +140,7 @@ class AssistantConversionControllersUnitTest {
         when(service.maxResultBytes(7L)).thenReturn(10L * 1024 * 1024);
         when(service.rejectOversized(7L, "w-1")).thenReturn(new AssistantConversionService.CompleteResult(false, "FAILED"));
 
-        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", declaredSizeOnly(20L * 1024 * 1024));
+        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", null, declaredSizeOnly(20L * 1024 * 1024));
 
         assertEquals(false, body.get("ok"));
         assertEquals("FAILED", body.get("status"));
@@ -155,7 +155,7 @@ class AssistantConversionControllersUnitTest {
         when(service.complete(7L, "w-1", pdf))
             .thenReturn(new AssistantConversionService.CompleteResult(true, "DONE"));
 
-        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1",
+        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", null,
             new MockMultipartFile("file", "a.pdf", "application/pdf", pdf));
 
         assertEquals(true, body.get("ok"));
@@ -170,7 +170,7 @@ class AssistantConversionControllersUnitTest {
     private static List<MockHttpServletRequestBuilder> workerCalls(String token) {
         MockMultipartFile pdf = new MockMultipartFile("file", "a.pdf", "application/pdf", PDF_BYTES);
         List<MockHttpServletRequestBuilder> calls = new ArrayList<>();
-        calls.add(withToken(get(ROOT + "/claim").param("workerId", "w-1").param("wait", "1"), token));
+        calls.add(withToken(get(ROOT + "/claim").param("workerId", "w-1").param("wait", "1").param("leaseAware", "true"), token));
         calls.add(withToken(post(ROOT + "/heartbeat").contentType(MediaType.APPLICATION_JSON_VALUE)
             .content("{\"workerId\":\"w-1\"}"), token));
         calls.add(withToken(get(ROOT + "/7/source").param("workerId", "w-1"), token));
@@ -280,7 +280,7 @@ class AssistantConversionControllersUnitTest {
         assertTrue(bodyOf(results.get(3)).contains("\"status\":\"DONE\""), "交回");
         assertTrue(bodyOf(results.get(4)).contains("\"status\":\"FAILED\""), "失败上报");
         verify(service, atLeastOnce()).claim("w-1");
-        verify(service).heartbeat("w-1", null, null, null, null, null, null, null);
+        verify(service).heartbeat("w-1", null, null, null, null, null, null, null, null);
         verify(service).complete(7L, "w-1", PDF_BYTES);
         verify(service).fail(7L, "w-1", "X", "m");
     }
@@ -299,7 +299,7 @@ class AssistantConversionControllersUnitTest {
             }
         };
 
-        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", exactlyAtLimit);
+        Map<String, Object> body = internal.complete(TOKEN, 7L, "w-1", null, exactlyAtLimit);
 
         assertEquals(true, body.get("ok"), "恰好等于上限不该被拒");
         assertEquals("DONE", body.get("status"));
@@ -311,7 +311,7 @@ class AssistantConversionControllersUnitTest {
         // 故意用一个「一看就超限」的大小：令牌不对时，连「超不超限」都不该去看，更不能读内容
         when(service.maxResultBytes(7L)).thenReturn(LIMIT);
         RuntimeException e = assertThrows(RuntimeException.class,
-            () -> internal.complete("wrong", 7L, "w-1", declaredSizeOnly(LIMIT + 1)));
+            () -> internal.complete("wrong", 7L, "w-1", null, declaredSizeOnly(LIMIT + 1)));
         assertEquals("令牌不对", e.getMessage());
         verify(service, never()).rejectOversized(anyLong(), anyString());
         verify(service, never()).complete(anyLong(), anyString(), any());
@@ -325,7 +325,7 @@ class AssistantConversionControllersUnitTest {
         when(service.sourceOf(7L, "w-1")).thenReturn(file);
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        internal.source(TOKEN, 7L, "w-1", response);
+        internal.source(TOKEN, 7L, "w-1", null, response);
 
         assertEquals(200, response.getStatus());
         assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
@@ -373,7 +373,7 @@ class AssistantConversionControllersUnitTest {
             return null;
         }).when(service).awaitPulse(any());
 
-        Map<String, Object> body = internal.claim(TOKEN, "w-1", 1);
+        Map<String, Object> body = internal.claim(TOKEN, "w-1", 1, true);
 
         assertTrue(body.containsKey("task"));
         assertNull(body.get("task"));

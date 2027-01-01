@@ -27,6 +27,10 @@ public interface AssistantConversionTaskMapper extends BaseMapper<AssistantConve
     @Select("SELECT * FROM assistant_conversion_task WHERE id=#{id} AND del_flag='0'")
     AssistantConversionTask selectOneIgnore(@Param("id") Long id);
 
+    /** 交回期间锁住这一行，校验本次租约到另存文件之间不能被巡检放回队列或换主。 */
+    @Select("SELECT * FROM assistant_conversion_task WHERE id=#{id} AND del_flag='0' FOR UPDATE")
+    AssistantConversionTask lockForCompletion(@Param("id") Long id);
+
     @Select("SELECT * FROM assistant_conversion_task WHERE tenant_id=#{tenantId}"
         + " AND idempotency_key=#{key} AND del_flag='0'")
     AssistantConversionTask selectByIdempotency(@Param("tenantId") String tenantId, @Param("key") String key);
@@ -168,26 +172,34 @@ public interface AssistantConversionTaskMapper extends BaseMapper<AssistantConve
         + " AND status='QUEUED' AND del_flag='0'")
     int cancelOwn(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("id") Long id);
 
-    /** 失败重试：本人（或管理员传 userId=null）把同一张任务单放回排队，次数清零。 */
-    @Update("<script>"
-        + "UPDATE assistant_conversion_task SET status='QUEUED', attempts=0, lease_owner=NULL,"
-        + " lease_until=NULL, error_code=NULL, error_message=NULL, started_at=NULL, finished_at=NULL,"
-        + " duration_ms=NULL, update_time=CURRENT_TIMESTAMP"
-        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='FAILED' AND del_flag='0'"
-        + "<if test=\"userId != null\"> AND user_id=#{userId}</if>"
-        + "</script>")
-    int retry(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("id") Long id);
+    /** 本人显式重试才回队。保留累计尝试次数，本轮仍有完整的自动重试额度。 */
+    @Update("UPDATE assistant_conversion_task SET status='QUEUED', max_attempts=attempts+#{maxAttempts},"
+        + " lease_owner=NULL, lease_until=NULL, error_code=NULL, error_message=NULL,"
+        + " started_at=NULL, finished_at=NULL, duration_ms=NULL, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND user_id=#{userId}"
+        + " AND status IN ('FAILED','CANCELED') AND del_flag='0'"
+        + " AND update_time IS NOT DISTINCT FROM #{updateTime}"
+        + " AND NOT EXISTS (SELECT 1 FROM assistant_conversion_setting WHERE tenant_id='000000' AND paused='1')")
+    int retry(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("id") Long id,
+              @Param("maxAttempts") int maxAttempts, @Param("updateTime") LocalDateTime updateTime);
+
+    /** 管理员维持原有口径，只重置失败单，不复活用户已取消的任务。 */
+    @Update("UPDATE assistant_conversion_task SET status='QUEUED', attempts=0, max_attempts=#{maxAttempts},"
+        + " lease_owner=NULL, lease_until=NULL, error_code=NULL, error_message=NULL,"
+        + " started_at=NULL, finished_at=NULL, duration_ms=NULL, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='FAILED' AND del_flag='0'")
+    int retryAdmin(@Param("tenantId") String tenantId, @Param("id") Long id, @Param("maxAttempts") int maxAttempts);
 
     /**
      * 已完成但结果文件已经不在了（容器重建 / 清理把会话文件夹抹了）：把同一张单子放回排队重转。
      * 只动 DONE——RUNNING 有工人在跑、QUEUED 本来就在排队。
      */
-    @Update("UPDATE assistant_conversion_task SET status='QUEUED', attempts=0, lease_owner=NULL,"
-        + " lease_until=NULL, result_path=NULL, result_bytes=NULL,"
+    @Update("UPDATE assistant_conversion_task SET status='QUEUED', attempts=0, max_attempts=#{maxAttempts},"
+        + " lease_owner=NULL, lease_until=NULL, result_path=NULL, result_bytes=NULL,"
         + " error_code=NULL, error_message=NULL, started_at=NULL, finished_at=NULL, duration_ms=NULL,"
         + " update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='DONE' AND del_flag='0'")
-    int reopenDone(@Param("tenantId") String tenantId, @Param("id") Long id);
+    int reopenDone(@Param("tenantId") String tenantId, @Param("id") Long id, @Param("maxAttempts") int maxAttempts);
 
     @Update("UPDATE assistant_conversion_task SET status='CANCELED', finished_at=CURRENT_TIMESTAMP,"
         + " update_time=CURRENT_TIMESTAMP"

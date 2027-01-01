@@ -582,11 +582,7 @@ async function onToggleModel(row: AiConfigVO, nextOn: boolean) {
   if (!canWrite.value || togglingId.value !== null) return;
   togglingId.value = row.configId;
   try {
-    await updateAiConfig({
-      ...(row as any),
-      enabled: nextOn ? '1' : '0',
-      apiKey: '****'
-    } as AiConfigForm);
+    await updateAiConfig({ ...row, enabled: nextOn ? '1' : '0', apiKey: '****' } as AiConfigForm, 'settings');
     row.enabled = nextOn ? '1' : '0';
     ElMessage.success(nextOn ? '已恢复可用' : '已停用（立即不可调）');
   } catch (e: any) {
@@ -700,7 +696,7 @@ async function saveModel() {
       };
       if (ctx !== undefined) payload.contextWindow = ctx;
       if (maxTok !== undefined) payload.maxTokens = maxTok;
-      await updateAiConfig(payload as AiConfigForm);
+      await updateAiConfig(payload as AiConfigForm, 'settings');
       ElMessage.success('模型已保存');
     } else {
       const payload: AiConfigForm = {
