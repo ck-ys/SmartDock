@@ -604,7 +604,11 @@ public class BillingModelDecorator implements Model {
         try {
             String runId = com.smartdock.assistant.engine.core.AssistantRunContext.currentRunId();
             if (runId != null && !runId.isBlank()) {
-                costLedger.accumulate(runId, snapshot.totalTokens(), priceOf(snapshot));
+                long totalTokens = snapshot.totalTokens() == null ? 0L : snapshot.totalTokens();
+                costLedger.accumulate(runId,
+                    snapshot.promptTokens() == null ? null : snapshot.promptTokens().longValue(),
+                    snapshot.completionTokens() == null ? null : snapshot.completionTokens().longValue(),
+                    totalTokens, priceOf(snapshot), estimated);
                 // 计费批 Q5：两层明细同回合累计（预付层积分 + 钱包金额）
                 if (settlementRef[0] != null) {
                     costLedger.accumulateLayers(runId, settlementRef[0].credits(),
@@ -616,7 +620,7 @@ public class BillingModelDecorator implements Model {
                 // 禁累计求和（多子调用各重发全量历史，cline 公式）。
                 // 仅真实 usage 记（估算值不算上下文真值，宁缺毋假）
                 if (!estimated) {
-                    costLedger.recordLastUsage(runId, snapshot.totalTokens() == null ? 0L : snapshot.totalTokens());
+                    costLedger.recordLastUsage(runId, totalTokens);
                 }
             }
         } catch (Exception e) {

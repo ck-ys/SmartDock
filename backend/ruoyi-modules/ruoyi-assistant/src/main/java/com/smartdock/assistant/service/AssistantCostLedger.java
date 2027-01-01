@@ -20,8 +20,19 @@ import java.util.concurrent.locks.LockSupport;
 @Component
 public class AssistantCostLedger {
 
-    /** runId → [0]=累计 tokens, [1]=累计金额(微元,避免浮点) */
-    private final Map<String, long[]> runs;
+    /** 回合内分别累计已提供的输入和输出；某侧必须覆盖本回合全部调用才可作为完整拆分返回。 */
+    private static final class Totals {
+        long tokens;
+        long microYuan;
+        int calls;
+        int inputKnownCalls;
+        int outputKnownCalls;
+        Long inputTokens;
+        Long outputTokens;
+        boolean estimated;
+    }
+
+    private final Map<String, Totals> runs;
 
     /** 计费批 Q5：runId → [0]=预付层积分, [1]=钱包金额(微元) —— 扣费来源明细 */
     private final Map<String, long[]> layers;
@@ -46,7 +57,7 @@ public class AssistantCostLedger {
         // （全清会把正在生成的回合账一并抹掉=费用角标中途消失）；容量内零淘汰
         this.runs = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, false) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, long[]> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, Totals> eldest) {
                 return size() > MAX_ENTRIES;
             }
         });
@@ -101,15 +112,30 @@ public class AssistantCostLedger {
     }
 
     public void accumulate(String runId, long tokens, BigDecimal yuan) {
+        accumulate(runId, null, null, tokens, yuan, false);
+    }
+
+    /** 总量直接取每次调用的上报值；只要有一笔是估算，整轮用量就标为估算。 */
+    public void accumulate(String runId, Long inputTokens, Long outputTokens, long totalTokens,
+                           BigDecimal yuan, boolean estimated) {
         if (runId == null || runId.isBlank()) {
             return;
         }
-        runs.computeIfAbsent(runId, k -> new long[2]);
-        runs.computeIfPresent(runId, (k, acc) -> {
-            acc[0] += tokens;
-            acc[1] += yuan.movePointRight(6).longValue();
-            return acc;
-        });
+        synchronized (runs) {
+            Totals acc = runs.computeIfAbsent(runId, k -> new Totals());
+            acc.calls++;
+            acc.tokens += totalTokens;
+            acc.microYuan += yuan.movePointRight(6).longValue();
+            if (inputTokens != null) {
+                acc.inputKnownCalls++;
+                acc.inputTokens = acc.inputTokens == null ? inputTokens : acc.inputTokens + inputTokens;
+            }
+            if (outputTokens != null) {
+                acc.outputKnownCalls++;
+                acc.outputTokens = acc.outputTokens == null ? outputTokens : acc.outputTokens + outputTokens;
+            }
+            acc.estimated |= estimated;
+        }
     }
 
     /** 取走并清除（RUN_FINISHED 时调用）；无记录/空键返回 null */
@@ -117,15 +143,18 @@ public class AssistantCostLedger {
         if (runId == null || runId.isBlank()) {
             return null;
         }
-        long[] acc = runs.remove(runId);
-        if (acc == null || (acc[0] <= 0 && acc[1] <= 0)) {
+        Totals acc = runs.remove(runId);
+        if (acc == null || (acc.tokens <= 0 && acc.microYuan <= 0)) {
             return null;
         }
-        return new Cost(acc[0], BigDecimal.valueOf(acc[1], 6));
+        return new Cost(acc.tokens, BigDecimal.valueOf(acc.microYuan, 6),
+            acc.calls > 0 && acc.inputKnownCalls == acc.calls ? acc.inputTokens : null,
+            acc.calls > 0 && acc.outputKnownCalls == acc.calls ? acc.outputTokens : null,
+            acc.estimated);
     }
 
-    /** 一回合成本快照（tokens + 元） */
-    public record Cost(long tokens, BigDecimal yuan) {
+    /** 一回合成本快照，输入或输出未能覆盖全部调用时对应字段为 null。 */
+    public record Cost(long tokens, BigDecimal yuan, Long inputTokens, Long outputTokens, boolean estimated) {
     }
 
     /** 计费批 Q5：一回合的两层扣费明细（积分 + 钱包元） */
