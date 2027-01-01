@@ -141,7 +141,8 @@ describe('Q3-6 模型设置页脚与左栏用量项', () => {
 
   it('设置左栏用量项去掉「（本人）」后缀', () => {
     const groups = buildSettingsNavGroups({ userId: 1, roles: ['superadmin'], permissions: ['*:*:*'], mode: 'org', runtimeAccess: 'edit' });
-    const item = groups[0].items.find((i) => i.key === 'usage-self');
+    // 2026-12-31 Q3-1：管理员首组为「管理」，不再假设个人组固定在 groups[0]
+    const item = groups.flatMap((g) => g.items).find((i) => i.key === 'usage-self');
     expect(item?.label).toBe('用量与成本');
   });
 });

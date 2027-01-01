@@ -33,7 +33,7 @@ public class AssistantModelSettingController extends BaseController {
     private final IAiConfigService aiConfigService;
     private final TenantContext tenantContext;
 
-    /** 读本租户助手模型设置（无行=默认视图：无默认指向/自选关/不限范围） */
+    /** 读本租户助手模型设置（无行=默认视图：无默认指向/默认开放/不限范围） */
     @SaCheckPermission("smartdock:assistant:config")
     @GetMapping
     public R<AssistantModelSettingService.SettingView> get() {
@@ -100,7 +100,7 @@ public class AssistantModelSettingController extends BaseController {
             "assistantDefaultConfigId", defId == null ? "" : defId,
             "defaultSelectable", defaultSelectable,
             "defaultContextWindow", defaultContextWindow == null ? -1 : defaultContextWindow,
-            // G2 问题②：自选关时 options 恒空（防探测），用户侧只剩纯 id 拿不到名字——
+            // 批B step5 P1-1 回修：清单一律拉取（Q3-A 起自选关时也不再清空 options）——
             // 默认行名字一并下发（只读徽标展示用；defRow 已解析零额外查询，非敏感字段）
             "defaultModelName", defRow == null || defRow.getModelName() == null ? "" : defRow.getModelName(),
             // Q3-A：上次使用（默认缺失/关闭时前端沿用，首次从未用过为空串→前端提示先选一个）

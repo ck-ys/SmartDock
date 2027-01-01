@@ -2,11 +2,17 @@ package com.smartdock.assistant.service;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantModelSetting;
 import com.smartdock.assistant.mapper.AssistantModelSettingMapper;
+import com.smartdock.domain.vo.AiConfigVo;
+import com.smartdock.enums.AiApiFormat;
+import com.smartdock.enums.AiProvider;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -14,8 +20,16 @@ import com.smartdock.domain.AiConfig;
 import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.service.IAiConfigService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 助手模型设置服务（批3，2026-10-09，Q5/Q11）：助手默认槽的读写 + resolver 链供值。
@@ -34,6 +48,8 @@ public class AssistantModelSettingService {
     private final AiConfigMapper aiConfigMapper;
     private final IAiConfigService aiConfigService;
     private final CapabilityService capabilityService;
+    /** 开放范围 JSON 解析/序列化（自备 Jackson 单例，不依赖 Spring 托管的 JsonUtils，纯单测可跑） */
+    private static final ObjectMapper SCOPE_JSON = new ObjectMapper();
 
     /** 管理端读视图（无行=null 字段取默认；批1015c Q1 增后台默认槽；Q6-A 增后台调用参数） */
     public record SettingView(Long assistantDefaultConfigId, Long backendDefaultConfigId,
@@ -41,16 +57,31 @@ public class AssistantModelSettingService {
                               String backendThinkingTier, Integer backendMaxTokens) {
     }
 
-    /** 读租户设置行（每租户一行；无行返回默认视图而非 null——前端直接渲染） */
+    /** 读租户设置行（每租户一行；无行返回默认视图而非 null——前端直接渲染）。
+     *  2026-12-31 拍板 Q1-1：allowUserSwitch 默认开放——无行或列为 null（视同没设置）返回 "1"；
+     *  存量显式 "0" 原样返回（不把关闭中的租户改成开）。 */
     public SettingView view(String tenantId) {
         AssistantModelSetting row = raw(tenantId);
         if (row == null) {
-            return new SettingView(null, null, "0", null, null, null);
+            return new SettingView(null, null, "1", null, null, null);
         }
         return new SettingView(row.getAssistantDefaultConfigId(), row.getBackendDefaultConfigId(),
-            row.getAllowUserSwitch() == null ? "0" : row.getAllowUserSwitch(),
-            row.getSwitchScope(),
+            row.getAllowUserSwitch() == null ? "1" : row.getAllowUserSwitch(),
+            normalizeStoredSwitchScope(row.getSwitchScope()),
             row.getBackendThinkingTier(), row.getBackendMaxTokens());
+    }
+
+    /** 历史行里 19 位雪花 id 可能以 JSON 数字数组落库（前端 JSON.parse 会截断精度）：
+     *  读取时若能严格解析，统一规范化为字符串数组；坏 JSON 保留原文，交给读取侧 fail-open 并告警。 */
+    private static String normalizeStoredSwitchScope(String raw) {
+        if (StrUtil.isBlank(raw)) {
+            return raw;
+        }
+        try {
+            return toScopeJson(parseScopeIdsStrict(raw));
+        } catch (Exception e) {
+            return raw;
+        }
     }
 
     /** 行原文（无行=null） */
@@ -71,7 +102,7 @@ public class AssistantModelSettingService {
         return row == null ? null : row.getAssistantDefaultConfigId();
     }
 
-    /** 允许用户自选开关（Q5 成本闸门，默认关）：无行=0 */
+    /** 允许用户自选开关（Q5 成本闸门；2026-12-31 拍板 Q1-1 起缺省开：无行/列为 null=1，显式 0 仍关） */
     public boolean allowUserSwitch(String tenantId) {
         return "1".equals(view(tenantId).allowUserSwitch());
     }
@@ -129,8 +160,10 @@ public class AssistantModelSettingService {
     }
 
     /**
-     * 管理端保存（部分提交：null=保持原值；首插 allowUserSwitch 缺省 '0'）。
-     * switchScope=null=保持原值；空串=显式清空（库里存 ''，读取侧 isBlank 判不限）。
+     * 管理端保存（部分提交：null=保持原值；首插 allowUserSwitch 缺省 '1'，2026-12-31 拍板 Q1-1 默认开放）。
+     * switchScope=null=保持原值不校验；空串=显式清空（库里存 ''，读取侧 isBlank 判不限）；
+     * 非空=必须每个 id 都是本租户可选的对话模型（2026-12-31 拍板 Q2-1：本租户 + enabled='1' +
+     * use_type=CHAT + Chat Completions + 价格闸 selectable），否则拒并报模型名与原因。
      * 批1015c Q1：backendDefaultConfigId 同款部分提交——null=保持原值，0=显式清空
      * （回跟随接口默认）；>0 时与助手默认同闸校验（可用 CHAT 行 + CNY 可跑）。
      * 业务反馈 #14 追加 Q6-A（2026-10-16）：backendThinkingTier（语义键 FAST/BALANCED/DEEP；
@@ -165,6 +198,16 @@ public class AssistantModelSettingService {
         if (effectiveMaxTokens != null && effectiveMaxTokens > 0) {
             validateBackendMaxTokens(tenantId, effectiveBackendId, effectiveMaxTokens);
         }
+        // 2026-12-31 拍板 Q2-1：显式开放范围（非空白）保存前校验并规范化成字符串数组；
+        // 空白串=显式清空合法，null=保持原值不校验（不回溯拒绝存量数据）。
+        // 2027-01-01 审查回修：只校验「本次新加」的 id——存量白名单里已勾但改价/停用后的旧 id
+        // 允许留在名单里，让管理员能逐条取消清理；新加不可选 id 仍严格拒绝。
+        String normalizedSwitchScope = switchScope;
+        if (switchScope != null && !switchScope.isBlank()) {
+            List<Long> scopeIds = parseScopeIdsStrict(switchScope);
+            validateSwitchScope(tenantId, scopeIds, existingScopeIds(existing));
+            normalizedSwitchScope = toScopeJson(scopeIds);
+        }
         AssistantModelSetting merge = new AssistantModelSetting();
         merge.setId(existing == null ? IdWorker.getId() : existing.getId());
         merge.setTenantId(tenantId);
@@ -172,14 +215,17 @@ public class AssistantModelSettingService {
         // 0=显式清空（存 0，解析侧 <=0 视为跟随接口默认）；null=保持原值
         merge.setBackendDefaultConfigId(backendDefaultConfigId != null ? backendDefaultConfigId
             : (existing == null ? null : existing.getBackendDefaultConfigId()));
-        merge.setAllowUserSwitch(allowUserSwitch != null ? allowUserSwitch
-            : (existing == null ? "0" : existing.getAllowUserSwitch()));
+        // 2026-12-31 拍板 Q1-1：未传开关一律交 null 给 mapper——首插由 VALUES COALESCE 落 '1'，
+        // 冲突分支保留库中当前值（含并发窗口内别人刚写入的显式 '0'；存量 null 在冲突分支补 '1'）。
+        // 2027-01-01 审查回修：不再在 Java 侧先读后写缺省值，避免覆盖并发开关变更。
+        merge.setAllowUserSwitch(allowUserSwitch);
         // 批8-3 回修（dsflash P1-2）：null=保持原值（部分提交语义，与类注释对齐）——只改默认指向的
         // 保存不得抹掉已配 scope；显式清空传空串。业务批4 dsflash P2 核验后不改值：mapper 的
         // COALESCE 把 null 当"保持原值"，空串是唯一能显式清空的载体（存 '' 后 switchScopeIds
-        // 的 isBlank 判不限）——文档口径以本注释为准，勿改成存 NULL（会弄坏清空）
-        merge.setSwitchScope(switchScope != null ? switchScope
-            : (existing == null ? null : existing.getSwitchScope()));
+        // 的 isBlank 判不限）——文档口径以本注释为准，勿改成存 NULL（会弄坏清空）。
+        // 2026-12-31：已有行未传时直接传 null（不回填旧读值）——自动追加在独立事务写 switch_scope，
+        // 回填会把并发窗口内刚追加的新模型 id 覆盖掉
+        merge.setSwitchScope(normalizedSwitchScope);
         // Q6-A 同款口径：tier null=保持 / 空串=显式清空；maxTokens null=保持 / 0=显式不限制
         // dspro 三审 P2 回修: 不回填存量快照, null 直接交 mapper COALESCE 保持——
         // 回填会把本线程读到的旧值写回, 并发窗口内别人的清空/改值被"复活"
@@ -188,6 +234,200 @@ public class AssistantModelSettingService {
         stampAudit(merge, existing == null);
         TenantHelper.ignore(() -> settingMapper.upsert(merge));
         return view(tenantId);
+    }
+
+    /**
+     * 2026-12-31 拍板 Q1-1：新启用/新增的可选模型自动追加进显式开放白名单（switch_scope）。
+     *
+     * <p>只在已有行且 switch_scope 非空白（显式白名单）时追加；空范围（空白或空数组）=
+     * 全部模型，不写。锁行（limit 1 for update）+ 事务防并发丢追加；<b>只更新 switch_scope 列</b>，
+     * 绝不走 upsert（upsert SQL 的 assistant_default_config_id = EXCLUDED... 没有 COALESCE，
+     * 传部分实体会把默认槽写成 null）。存量坏 JSON 不覆盖原值（fail-open 语义，告警留痕）。
+     * 独立事务（REQUIRES_NEW）：由模型保存提交后的监听器调用，追加失败只回滚本次追加。</p>
+     */
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void appendToExplicitScope(String tenantId, Long configId) {
+        if (StrUtil.isBlank(tenantId) || configId == null) {
+            return;
+        }
+        AssistantModelSetting row = TenantHelper.ignore(() -> settingMapper.selectOne(
+            new LambdaQueryWrapper<AssistantModelSetting>()
+                .eq(AssistantModelSetting::getTenantId, tenantId)
+                .last("limit 1 for update")));
+        if (row == null || StrUtil.isBlank(row.getSwitchScope())) {
+            return;
+        }
+        List<Long> ids;
+        try {
+            ids = parseScopeIdsStrict(row.getSwitchScope());
+        } catch (Exception e) {
+            log.warn("[ModelSetting] switch_scope 不是合法 JSON 数组，跳过自动追加（不覆盖原值） tenant={} configId={}",
+                tenantId, configId);
+            return;
+        }
+        // 空数组与空白同口径 = 不限（读取侧 parseScopeIds 空集=不过滤）；不能把 [] 改写成只含新模型的名单
+        if (ids.isEmpty() || ids.contains(configId)) {
+            return;
+        }
+        List<Long> appended = new ArrayList<>(ids);
+        appended.add(configId);
+        String json = toScopeJson(appended);
+        TenantHelper.ignore(() -> {
+            settingMapper.update(null, new LambdaUpdateWrapper<AssistantModelSetting>()
+                .set(AssistantModelSetting::getSwitchScope, json)
+                .set(AssistantModelSetting::getUpdateTime, new Date())
+                .eq(AssistantModelSetting::getId, row.getId())
+                .eq(AssistantModelSetting::getTenantId, tenantId));
+        });
+    }
+
+    /**
+     * 2026-12-31 拍板 Q2-1：显式开放范围新增 id 逐条校验。每个新 id 必须：本租户、enabled='1'、
+     * use_type='CHAT'、apiFormat 为空或 CHAT_COMPLETIONS、价格闸 selectable=true。
+     * 可用列表走 {@link IAiConfigService#listUsableWithPrice(String, String)}（与选择器同源，
+     * 带 selectable / blockReasonText）；不在列表里的按行原文给出原因（不存在/别租户/非 CHAT/停用）。
+     *
+     * <p>2027-01-01 审查回修：存量名单里已存在的 id 不再重复校验——它们可能是模型改价/停用前
+     * 勾进去的旧脏数据，必须允许管理员逐条取消；只拦本次新加入的不可选模型。</p>
+     */
+    private void validateSwitchScope(String tenantId, List<Long> ids, Set<Long> existingIds) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        List<Long> toValidate = new ArrayList<>();
+        for (Long id : ids) {
+            if (id != null && !existingIds.contains(id)) {
+                toValidate.add(id);
+            }
+        }
+        if (toValidate.isEmpty()) {
+            return;
+        }
+        List<AiConfigVo> usable = aiConfigService.listUsableWithPrice(tenantId, "CHAT");
+        Map<Long, AiConfigVo> usableById = new LinkedHashMap<>();
+        if (usable != null) {
+            for (AiConfigVo vo : usable) {
+                if (vo != null && vo.getConfigId() != null) {
+                    usableById.put(vo.getConfigId(), vo);
+                }
+            }
+        }
+        List<String> blocked = new ArrayList<>();
+        for (Long id : toValidate) {
+            AiConfigVo vo = usableById.get(id);
+            if (vo != null && Boolean.TRUE.equals(vo.getSelectable())) {
+                continue;
+            }
+            String label;
+            String reason;
+            if (vo != null) {
+                label = modelLabel(vo.getProvider(), vo.getModelName());
+                reason = StrUtil.blankToDefault(vo.getBlockReasonText(), "当前不可选");
+            } else {
+                AiConfig raw = backendConfigById(tenantId, id);
+                if (raw == null) {
+                    label = "模型#" + id;
+                    reason = "不是本租户的可用模型";
+                } else {
+                    label = modelLabel(raw.getProvider(), raw.getModelName());
+                    reason = unselectableReason(raw);
+                }
+            }
+            blocked.add(label + "（" + reason + "）");
+        }
+        if (blocked.isEmpty()) {
+            return;
+        }
+        String shown = String.join("；", blocked.subList(0, Math.min(3, blocked.size())));
+        if (blocked.size() > 3) {
+            shown += "等 " + blocked.size() + " 个";
+        }
+        throw new ServiceException("开放范围里有不可选的模型：" + shown);
+    }
+
+    /** 存量白名单 id（用于放行旧脏数据的保留/清理）；无行、空白或坏 JSON 视为空集。 */
+    private static Set<Long> existingScopeIds(AssistantModelSetting existing) {
+        if (existing == null || StrUtil.isBlank(existing.getSwitchScope())) {
+            return Set.of();
+        }
+        try {
+            return new LinkedHashSet<>(parseScopeIdsStrict(existing.getSwitchScope()));
+        } catch (Exception e) {
+            return Set.of();
+        }
+    }
+
+    /** 不在可用列表里的行原文 → 人话原因（按 非 CHAT / 停用 / 非对话格式 / 兜底 顺序判定） */
+    private static String unselectableReason(AiConfig raw) {
+        if (StrUtil.isNotBlank(raw.getUseType()) && !"CHAT".equals(raw.getUseType())) {
+            return "不是对话模型";
+        }
+        if (!"1".equals(raw.getEnabled())) {
+            return "已停用";
+        }
+        if (StrUtil.isNotBlank(raw.getApiFormat())
+            && !AiApiFormat.CHAT_COMPLETIONS.name().equals(raw.getApiFormat())) {
+            return "不是对话接口格式（仅支持 Chat Completions）";
+        }
+        return "当前不可选";
+    }
+
+    /** 模型展示名：厂商枚举中文名/模型名（未知厂商原样）；用于错误文案「MiniMax/M3」 */
+    private static String modelLabel(String provider, String modelName) {
+        String name = StrUtil.blankToDefault(modelName, "未命名模型");
+        if (StrUtil.isBlank(provider)) {
+            return name;
+        }
+        String providerLabel = provider;
+        try {
+            providerLabel = AiProvider.valueOf(provider).getLabel();
+        } catch (IllegalArgumentException ignored) {
+            // 未知厂商（自定义/历史值）原样展示
+        }
+        return providerLabel + "/" + name;
+    }
+
+    /** 严格解析开放范围 JSON（数组；元素为整数或整数字符串——前端当前发 ["10","20"] 形态）：
+     *  坏结构抛人话 ServiceException，不做 fail-open */
+    private static List<Long> parseScopeIdsStrict(String scope) {
+        JsonNode root;
+        try {
+            root = SCOPE_JSON.readTree(scope);
+        } catch (Exception e) {
+            throw new ServiceException("开放范围格式不对：需要是模型编号的 JSON 数组，例如 [12,34]");
+        }
+        if (root == null || !root.isArray()) {
+            throw new ServiceException("开放范围格式不对：需要是模型编号的 JSON 数组，例如 [12,34]");
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (JsonNode node : root) {
+            if (node == null) {
+                throw new ServiceException("开放范围格式不对：需要是模型编号的 JSON 数组，例如 [\"12\",\"34\"]");
+            }
+            if (node.isIntegralNumber() && node.canConvertToLong()) {
+                ids.add(node.longValue());
+                continue;
+            }
+            if (node.isTextual()) {
+                try {
+                    ids.add(Long.parseLong(node.asText().trim()));
+                    continue;
+                } catch (NumberFormatException ignored) {
+                    // 落到下面统一报格式错
+                }
+            }
+            throw new ServiceException("开放范围格式不对：需要是模型编号的 JSON 数组，例如 [\"12\",\"34\"]");
+        }
+        return new ArrayList<>(ids);
+    }
+
+    /** 写回字符串数组（与前端 saveScope 同形态）：19 位雪花编号当 JSON 数字会被前端双精度浮点截断精度 */
+    private static String toScopeJson(List<Long> ids) {
+        try {
+            return SCOPE_JSON.writeValueAsString(ids.stream().map(String::valueOf).toList());
+        } catch (Exception e) {
+            throw new ServiceException("开放范围格式保存失败，请稍后重试");
+        }
     }
 
     /** Q6-A：后台思考档合法性——语义键枚举 + 按槽模型能力目录（NONE 拒绝；SWITCH 允许存但后台链暂不注入）。 */

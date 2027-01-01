@@ -122,7 +122,7 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(template).toMatch(/<aside\s+id="set-mnav-panel"/);
   });
 
-  it('Q6-1：抽屉列出 navGroups 全部可见条目（当前 14 入口 = 13 分节 + 1 外链）与搜索入口', () => {
+  it('Q6-1 + Q3-1：抽屉列出 navGroups 全部可见条目（管理员当前 20 入口 = 13 分节 + 7 外链，含管理组 6 个外链）与搜索入口', () => {
     const drawerStart = template.indexOf('id="set-mnav-panel"');
     const drawer = template.slice(drawerStart, template.indexOf('</aside>', drawerStart));
     expect(drawer).toContain('class="set-mnav-search"');
@@ -132,12 +132,13 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(drawer).toContain('v-show="it.ready !== false"');
     expect(drawer).toContain('class="set-mnav-pitem"');
     // 抽屉与顶栏分节条共用同一 navGroups（buildSettingsNavGroups 输出）
-    expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
+    expect(settings).toContain('buildSettingsNavGroups({');
+    expect(settings).toContain('runtimeAccess: effectiveRuntimeAccess.value,');
     const visible = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' })
       .flatMap((g) => g.items)
       .filter((it) => it.ready !== false);
-    expect(visible).toHaveLength(14);
-    expect(visible.filter((it) => it.to)).toHaveLength(1);
+    expect(visible).toHaveLength(20);
+    expect(visible.filter((it) => it.to)).toHaveLength(7);
     expect(visible.filter((it) => it.section)).toHaveLength(13);
   });
 

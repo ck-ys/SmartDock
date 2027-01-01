@@ -633,41 +633,43 @@
           @keydown.down.stop.prevent="moveModel(1)"
           @keydown.up.stop.prevent="moveModel(-1)"
         >
-            <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
-            <button
-              class="zprov"
-              type="button"
-              aria-haspopup="menu"
-              :aria-expanded="providerMenuOpen"
-              @click.stop="toggleProviderMenu()"
-              @pointerenter="openProviderMenuOnHover"
-              @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
-            >
-              <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
-              <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
-              <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
-              <IconSpan v-else name="chevron-down" :size="13" class="pchev" />
-            </button>
-            <div class="zsep" />
+            <template v-if="choiceOn">
+              <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
+              <button
+                class="zprov"
+                type="button"
+                aria-haspopup="menu"
+                :aria-expanded="providerMenuOpen"
+                @click.stop="toggleProviderMenu()"
+                @pointerenter="openProviderMenuOnHover"
+                @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
+              >
+                <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
+                <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
+                <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
+                <IconSpan v-else name="chevron-down" :size="13" class="pchev" />
+              </button>
+              <div class="zsep" />
 
-            <!-- ②「模型」标题 + 搜索框（只搜当前厂商；空态「未找到匹配模型」） -->
-            <div class="zsrow">
-              <span class="zslabel">模型</span>
-              <div class="sbox">
-                <IconSpan name="search" :size="13" class="sicon" />
-                <input
-                  ref="pickerSearchRef"
-                  v-model="pickerQuery"
-                  type="text"
-                  placeholder="搜索模型..."
-                  aria-label="搜索当前厂商的模型"
-                  @keydown.down.stop.prevent="focusFirstModel"
-                />
-                <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
-                  <IconSpan name="x" :size="10" />
-                </button>
+              <!-- ②「模型」标题 + 搜索框（只搜当前厂商；空态「未找到匹配模型」） -->
+              <div class="zsrow">
+                <span class="zslabel">模型</span>
+                <div class="sbox">
+                  <IconSpan name="search" :size="13" class="sicon" />
+                  <input
+                    ref="pickerSearchRef"
+                    v-model="pickerQuery"
+                    type="text"
+                    placeholder="搜索模型..."
+                    aria-label="搜索当前厂商的模型"
+                    @keydown.down.stop.prevent="focusFirstModel"
+                  />
+                  <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
+                    <IconSpan name="x" :size="10" />
+                  </button>
+                </div>
               </div>
-            </div>
+            </template>
 
             <!-- ③ 列表加载失败：红条 + 重试（不把整颗选择器藏掉，保留上次列表） -->
             <div v-if="choiceError" class="zalert" role="alert">
@@ -679,6 +681,14 @@
             <div class="zmlist" role="listbox" aria-label="模型列表" :aria-busy="choiceLoading">
               <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
               <div v-if="!choiceOn && defaultBadgeOn" class="zro">默认模型 · {{ defaultBadgeLabel }}</div>
+              <!-- Q2-1（2026-12-31 拍板）：自选开着但可选清单为空（白名单模型都缺价/停用）→ 说明原因与下一步；
+                   自选关（allowUserSwitch !== '1'）不显示本卡，只留上面的只读默认行 -->
+              <div v-if="choiceEmpty" class="zemptycard">
+                <b class="zetitle">暂时没有可选模型</b>
+                <span class="zedesc">管理员设置的开放范围里没有可用模型（可能没配价或已停用）</span>
+                <button v-if="canManageModels" type="button" class="zebtn" @click.stop="goModelSettings">去模型设置</button>
+                <span v-else class="zecontact">请联系管理员</span>
+              </div>
               <template v-if="choiceOn">
                 <button
                   v-for="o in pickerModels"
@@ -745,7 +755,7 @@
 
             <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
             <div
-              v-if="providerMenuOpen"
+              v-if="providerMenuOpen && choiceOn"
               class="zsub"
               :class="providerSide === 'left' ? 'side-left' : 'side-right'"
               role="menu"
@@ -3900,6 +3910,8 @@ function setThinkLevel(i: number) {
 const modelChoice = ref<AssistantModelChoice | null>(null);
 
 const choiceOn = computed(() => modelChoice.value?.allowUserSwitch === '1' && (modelChoice.value?.options?.length ?? 0) > 0);
+/** Q2-1（2026-12-31 拍板）：允许自选但可选清单为空（白名单里的模型都缺价/停用）→ 显示空态卡；自选关不显示 */
+const choiceEmpty = computed(() => modelChoice.value?.allowUserSwitch === '1' && (modelChoice.value?.options?.length ?? 0) === 0);
 /** G2 问题② + Q3-A：自选关时只读徽标；默认缺失但用过模型 → 显示「上次使用」。 */
 const lastUsedConfigId = computed(() => {
   const v = modelChoice.value?.lastUsedConfigId;
@@ -4082,6 +4094,11 @@ function goManageModels() {
   comboPopOpen.value = false;
   comboLockedWidth.value = null;
   void router.push('/tenant/ai-config');
+}
+/** Q2-1：空态卡「去模型设置」——先关弹层，再跳设置页模型分节 */
+function goModelSettings() {
+  closeComboPop();
+  void router.push('/agent/settings?s=model');
 }
 /** 滑杆点按/拖动：按 x 位置取最近档位（三档=三个圆点） */
 function onEffortPointer(e: PointerEvent) {
@@ -4381,7 +4398,8 @@ async function refreshChoice() {
       return; // 过期响应丢弃
     }
     modelChoice.value = {
-      allowUserSwitch: d?.allowUserSwitch ?? '0',
+      // Q1-1：未设置过默认开，字段缺失也按开（与后端 view() 缺省 "1" 同口径）
+      allowUserSwitch: d?.allowUserSwitch ?? '1',
       assistantDefaultConfigId: d?.assistantDefaultConfigId ?? null,
       // step5 P1-1：默认模型窗口一并存（后端 -1 哨兵折回 null）
       defaultContextWindow: typeof d?.defaultContextWindow === 'number' && d.defaultContextWindow > 0 ? d.defaultContextWindow : undefined,
@@ -4392,6 +4410,12 @@ async function refreshChoice() {
       lastUsedModelName: typeof d?.lastUsedModelName === 'string' && d.lastUsedModelName ? d.lastUsedModelName : undefined,
       options: Array.isArray(d?.options) ? d.options : []
     };
+    // 2027-01-01 审查回修：子栏打开期间刷新返回空清单（choiceOn 变 false）时收起子栏与搜索，
+    // 不能把只剩「管理模型」的空子栏留在屏幕上
+    if (!choiceOn.value) {
+      closeProviderMenu();
+      pickerQuery.value = '';
+    }
     // P2 修复（2026-10-09 Q7）：管理员关掉「允许自选」→ 本会话 pin 即刻清除——
     // 否则 runTurn 出口仍按残留 pin 上行 modelConfigId（后端双闸会拒，但 pill/上行不诚实）
     if (modelChoice.value.allowUserSwitch !== '1') {
@@ -6890,6 +6914,49 @@ html[data-palette='zcode'] .dcs-comp {
     padding: 6px 8px;
     font-size: 12px;
     color: var(--dcs-text-secondary);
+  }
+  /* Q2-1（2026-12-31 拍板）：自选开着但可选清单为空 → 空态卡（原因 + 下一步；管理员给按钮，成员给联系文案） */
+  .zemptycard {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 4px 2px 2px;
+    padding: 8px 9px;
+    border-radius: var(--dcs-radius-md);
+    background: var(--color-warning-surface, var(--dcs-color-warning-light-9));
+    color: var(--color-warning-surface-foreground, var(--dcs-color-warning));
+    line-height: 1.5;
+
+    .zetitle {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .zedesc {
+      min-width: 0;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .zebtn {
+      align-self: flex-start;
+      margin-top: 2px;
+      padding: 3px 10px;
+      border: 1px solid var(--el-color-primary-light-5);
+      border-radius: 999px;
+      background: var(--el-color-primary-light-9);
+      color: var(--el-color-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--el-color-primary-light-8);
+      }
+    }
+    .zecontact {
+      font-size: 12px;
+      font-weight: 600;
+    }
   }
   .zeff {
     border-top: 1px solid var(--color-border, var(--dcs-border-color-light-7, #e4e7ed));
