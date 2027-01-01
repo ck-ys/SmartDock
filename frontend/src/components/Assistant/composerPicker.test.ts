@@ -31,6 +31,19 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     expect(wrap).toContain('ref="pickerRef"');
   });
 
+  it('厂商入口仅鼠标指针悬停展开，触屏沿用单击', () => {
+    const trigger = SRC.slice(SRC.indexOf('class="zprov"'), SRC.indexOf('class="pname"'));
+    expect(trigger).toContain('@pointerenter="openProviderMenuOnHover"');
+    expect(trigger).not.toContain('@mouseenter');
+    expect(trigger).toContain('@click.stop="toggleProviderMenu()"');
+    const hover = SRC.slice(SRC.indexOf('function openProviderMenuOnHover('), SRC.indexOf('function toggleProviderMenu('));
+    expect(hover).toMatch(/if \(event.pointerType !== 'mouse'[^)]*\) \{\s*return;/);
+  });
+
+  it('模型面板展开时才把输入卡抬到项目栏上方', () => {
+    expect(SRC).toMatch(/\.has-folder-bar \.box:has\(\.mpop\)\s*\{\s*z-index: 3;/);
+  });
+
   it('供应商子栏 256px，默认右侧、空间不够翻左侧，窄屏变面板内二级页', () => {
     expect(SRC).toMatch(/\.zsub\s*\{[^}]*width:\s*256px;/);
     expect(SRC).toMatch(/\.zsub\s*\{[^}]*max-height:\s*430px;/);
@@ -65,7 +78,11 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     expect(SRC).toContain('@keydown.down.stop.prevent="focusFirstModel"');
     expect(SRC).toContain('@keydown.down.stop.prevent="moveModel(1)"');
     expect(SRC).toContain('@keydown.up.stop.prevent="moveModel(-1)"');
-    expect(SRC).toContain('@keydown.esc.stop.prevent="closeComboPop"');
+    const picker = SRC.slice(SRC.indexOf('ref="pickerRef"'), SRC.indexOf('<!-- 供应商子栏'));
+    expect(picker).toContain('@keydown.esc.stop.prevent="escClosePop"');
+    expect(picker).not.toContain('@keydown.esc.stop.prevent="closeComboPop"');
+    const esc = SRC.slice(SRC.indexOf('function escClosePop()'), SRC.indexOf('defineExpose({'));
+    expect(esc).toMatch(/if \(providerMenuOpen.value\)[\s\S]*closeProviderMenu\(true\)[\s\S]*if \(comboPopOpen.value\)[\s\S]*closeComboPop\(\)/);
     expect(SRC).toContain('comboTriggerRef.value?.focus();');
     expect(SRC).toContain("querySelectorAll<HTMLElement>('[data-model-row]')");
   });

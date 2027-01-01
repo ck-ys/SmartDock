@@ -54,7 +54,7 @@
             title="搜索任务"
             aria-label="搜索任务"
             :aria-expanded="taskSearchOpen"
-            @click="taskSearchOpen = !taskSearchOpen"
+            @click="toggleTaskSearch"
           >
             <IconSpan name="search" :size="14" />
           </button>
@@ -104,7 +104,14 @@
           </div>
         </div>
         <div v-if="taskSearchOpen" class="ag-search-row">
-          <el-input v-model="kw" class="ag-side-search" placeholder="搜索会话标题" aria-label="搜索会话标题" clearable :prefix-icon="SearchIcon" />
+          <el-input
+            v-model="kw"
+            class="ag-side-search"
+            placeholder="在已加载的任务中查找"
+            aria-label="在已加载的任务中查找"
+            clearable
+            :prefix-icon="SearchIcon"
+          />
         </div>
       </template>
 
@@ -1042,7 +1049,7 @@ import {
   convMenuItems,
   type ConvMenuAction
 } from './conversationMenu';
-import { cycleFindIndex, findCountText, findTurnMatches, type FindScope } from './conversationFind';
+import { advanceFindIndex, cycleFindIndex, findCountText, findTurnMatches, nextTaskSearchState, type FindScope } from './conversationFind';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { BusinessError } from '@/utils/businessError';
 import { pushToast } from '@/components/Assistant/toastStore';
@@ -1521,6 +1528,8 @@ const findOpen = ref(false);
 const findQuery = ref('');
 const findScope = ref<FindScope>('current');
 const findIndex = ref(0);
+/** Q5-1 D15：本次查询/范围是否已经真正定位过；首次确认落首项，之后才按上下移动 */
+const findApplied = ref(false);
 const findInputEl = ref<HTMLInputElement | null>(null);
 const findAllRows = ref<AssistantConversation[]>([]);
 let findSeq = 0;
@@ -1540,6 +1549,7 @@ function onFindShortcut(e: KeyboardEvent) {
 function openFindBar() {
   if (subView.value) return;
   findOpen.value = true;
+  findApplied.value = false;
   nextTick(() => {
     findInputEl.value?.focus();
     findInputEl.value?.select();
@@ -1551,6 +1561,7 @@ function closeFindBar() {
     findTimer = null;
   }
   findOpen.value = false;
+  findApplied.value = false;
 }
 async function runFindAllSearch() {
   const q = findQuery.value.trim();
@@ -1612,9 +1623,12 @@ function stepFind(delta: number) {
   const total = findTotal.value;
   if (total <= 0) {
     findIndex.value = 0;
+    findApplied.value = false;
     return;
   }
-  findIndex.value = cycleFindIndex(findIndex.value, total, delta);
+  const next = advanceFindIndex(findIndex.value, total, delta, findApplied.value);
+  findIndex.value = next.index;
+  findApplied.value = next.applied;
   applyFindCurrent();
 }
 function pickFindScope(scope: FindScope) {
@@ -1623,6 +1637,7 @@ function pickFindScope(scope: FindScope) {
   }
   findScope.value = scope;
   findIndex.value = 0;
+  findApplied.value = false;
   if (scope === 'all') {
     void runFindAllSearch();
   }
@@ -1633,6 +1648,7 @@ watch(subView, (v) => {
 });
 watch(findQuery, () => {
   findIndex.value = 0;
+  findApplied.value = false;
   if (findScope.value === 'all') {
     scheduleFindAllSearch();
   }
@@ -1820,6 +1836,11 @@ const taskFilter = ref<TaskView>('recent');
 const taskFilterOpen = ref(false);
 const filterWrapEl = ref<HTMLElement | null>(null);
 const taskSearchOpen = ref(false);
+function toggleTaskSearch() {
+  const next = nextTaskSearchState(taskSearchOpen.value, kw.value);
+  taskSearchOpen.value = next.open;
+  kw.value = next.kw;
+}
 const moreOpen = ref(false);
 const moreBtnEl = ref<HTMLButtonElement | null>(null);
 const moreMenuEl = ref<HTMLElement | null>(null);
@@ -3512,8 +3533,6 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     selectedId.value = c.id;
     return;
   }
-  // Q10-17：打开即已读（服务端 last_read_at + 清本行未读点）
-  markOpenedRead(c);
   // 业务批10 #2 P1：点开"正在生成的当前会话"不掐流——stop+重放会把消息区替换成 DB 快照，
   // 正在生成的部分丢失、尾部转圈直到收割；同 threadId 在飞时只对齐选中态，本地流继续播
   if (state.sending && state.threadId === c.threadId) {
@@ -3573,6 +3592,8 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     state.curConvArchived = archived;
     // B2：历史已落到单例（threadId 切到新会话）再撤 opening，之后发送才放行
     openingGuard.commit(mySeq);
+    // Q5-1 D14：真正打开成功后才标已读（本地清点 + 服务端 last_read_at）；取消切换 / 加载失败都不动
+    markOpenedRead(c);
     if (!cancelled) {
       // 专家团（第三期）：按 by-thread.teamId 恢复团徽标；先于专家同步执行同步段，避免读到上一会话遗留的 teamInConversation
       void syncConversationTeam(c.threadId);

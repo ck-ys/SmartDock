@@ -12,6 +12,16 @@ export interface CapsOverviewCounts {
   automation: number | null;
 }
 
+export type CapsCountKey = keyof CapsOverviewCounts;
+
+/**
+ * Q6-1（D22）：单卡读取失败时清掉该卡上次数值（变成 null → 显示「读取失败」），
+ * 不能把上一次的数字继续当真；其它卡的成功值（包括 0）原样保留。
+ */
+export function markCapsCountFailed(counts: CapsOverviewCounts, key: CapsCountKey): CapsOverviewCounts {
+  return { ...counts, [key]: null };
+}
+
 export interface CapsOverviewInput {
   counts: CapsOverviewCounts;
   loading: boolean;
@@ -53,7 +63,7 @@ export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewIt
       icon: 'sparkles',
       count: c.skills,
       countText: countText(c.skills, input.loading),
-      actionLabel: '去设置管理',
+      actionLabel: '查看技能',
       to: '/agent/settings?s=skills'
     },
     {
@@ -62,7 +72,7 @@ export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewIt
       icon: 'wrench',
       count: c.tools,
       countText: countText(c.tools, input.loading),
-      actionLabel: '去设置管理',
+      actionLabel: '查看工具',
       to: '/agent/settings?s=tools'
     },
     {
@@ -71,7 +81,7 @@ export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewIt
       icon: 'globe',
       count: c.mcp,
       countText: countText(c.mcp, input.loading),
-      actionLabel: '去设置管理',
+      actionLabel: '查看服务',
       to: '/agent/settings?s=mcp'
     },
     {
@@ -80,7 +90,7 @@ export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewIt
       icon: 'book',
       count: input.knowledgeUnconfigured ? 0 : c.knowledge,
       countText: input.knowledgeUnconfigured && !input.loading ? '0 个 · 尚未连接' : countText(c.knowledge, input.loading),
-      actionLabel: input.knowledgeUnconfigured ? '去配置' : '去设置管理',
+      actionLabel: input.knowledgeUnconfigured ? '去配置' : '查看文档',
       to: '/agent/settings?s=knowledge'
     }
   ];

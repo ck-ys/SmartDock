@@ -86,7 +86,7 @@ export const MEMBER_START_CARDS: readonly MemberStartCard[] = [
   {
     key: 'usage',
     title: '查我的用量',
-    desc: '本月用了多少积分、花了多少钱，只看自己的。',
+    desc: '查今天的用量和本月估算成本，只看自己的。',
     action: '去看用量',
     to: '/tenant/ai-usage',
     permission: 'smartdock:usage:view'

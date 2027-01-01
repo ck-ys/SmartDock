@@ -103,8 +103,8 @@ export function matchesAutomationFilter(
 /** 状态徽标：被模块挡住或用户关闭的归「已暂停」（内置任务同样先判 enabled，关闭后不再写「已完成」） */
 export function badgeOf(row: AutomationRow, moduleOpen: ModuleOpen): { text: string; cls: string } {
   if (blockedModule(row, moduleOpen) || row.enabled !== '1') return { text: '已暂停', cls: 'st-paused' };
-  if (row.lastStatus === 'SUCCESS') return { text: '已完成', cls: 'st-ok' };
-  if (row.lastStatus === 'FAILED') return { text: '失败', cls: 'st-bad' };
+  if (row.lastStatus === 'SUCCESS') return { text: '上次成功', cls: 'st-ok' };
+  if (row.lastStatus === 'FAILED') return { text: '上次失败', cls: 'st-bad' };
   if (row.lastStatus === 'RUNNING') return { text: '运行中', cls: 'st-live' };
   if (row.lastStatus === 'MISSED') return { text: '错过', cls: 'st-warn' };
   return { text: '还没跑过', cls: 'st-none' };

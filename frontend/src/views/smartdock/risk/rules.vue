@@ -257,7 +257,15 @@ const { proxy } = getCurrentInstance() as any;
 const { width: viewportWidth } = useWindowSize();
 const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 
-type RuleRow = RiskRuleVO & { _saving?: boolean; _toggling?: boolean; _dirty?: boolean; _orig?: Record<string, any> };
+const ruleValues = ({ weight, windowMinutes, thresholdL1, thresholdL2, thresholdL3, thresholdL4 }: RiskRuleVO) => ({
+  weight,
+  windowMinutes,
+  thresholdL1,
+  thresholdL2,
+  thresholdL3,
+  thresholdL4
+});
+type RuleRow = RiskRuleVO & { _saving: boolean; _toggling: boolean; _dirty: boolean; _orig: ReturnType<typeof ruleValues> };
 const rules = ref<RuleRow[]>([]);
 const loading = ref(false);
 
@@ -273,19 +281,12 @@ const loadRules = async () => {
     const r: any = await listRules();
     if (r.code === 200) {
       // _orig 快照用于脏标记: 行内编辑改动未保存时与已保存行视觉区分(2026-08-23)
-      rules.value = (r.data || []).map((x: any) => ({
+      rules.value = (r.data || []).map((x: RiskRuleVO) => ({
         ...x,
         _saving: false,
         _toggling: false,
         _dirty: false,
-        _orig: {
-          weight: x.weight,
-          windowMinutes: x.windowMinutes,
-          thresholdL1: x.thresholdL1,
-          thresholdL2: x.thresholdL2,
-          thresholdL3: x.thresholdL3,
-          thresholdL4: x.thresholdL4
-        }
+        _orig: ruleValues(x)
       }));
     }
   } finally {
@@ -295,8 +296,8 @@ const loadRules = async () => {
 
 /** 行内编辑变更后重算脏态(与加载快照逐字段比对) */
 const markDirty = (row: RuleRow) => {
-  const o = row._orig || {};
-  row._dirty = ['weight', 'windowMinutes', 'thresholdL1', 'thresholdL2', 'thresholdL3', 'thresholdL4'].some((k) => (row as any)[k] !== o[k]);
+  const keys = Object.keys(row._orig) as (keyof RuleRow['_orig'])[];
+  row._dirty = keys.some((key) => row[key] !== row._orig[key]);
 };
 
 /**
@@ -323,13 +324,20 @@ const onSave = async (row: RuleRow) => {
     ElMessage.error(err);
     return;
   }
+  if (row._saving) return;
+  const { ruleId, eventType, ruleScope, enabled, description } = row;
+  const submitted = ruleValues(row);
   row._saving = true;
   try {
-    const r: any = await updateRule(row);
+    // 请求拦截器已提示失败，保留草稿供重试。
+    const r: any = await updateRule({ ruleId, eventType, ruleScope, enabled, description, ...submitted }).catch(() => null);
+    if (!r) return;
     if (r.code === 200) {
-      ElMessage.success('规则已更新');
-      // 保存成功后重载列表（避免后端规整后前端不同步）
-      await loadRules();
+      // 只确认发出请求时的值，保留其他行以及等待期间继续输入的内容。
+      row._orig = submitted;
+      markDirty(row);
+      const others = rules.value.filter((item) => item !== row && item._dirty).length;
+      ElMessage.success(others && !row._dirty ? `本行已保存，另有 ${others} 行未保存` : '规则已更新');
     } else {
       ElMessage.error(r.msg || '保存失败');
     }

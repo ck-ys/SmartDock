@@ -7,13 +7,14 @@
  */
 export const BUILTIN_TITLE = '每日工作摘要';
 
-export const BUILTIN_DESC =
-  '每天 08:00 把昨天的工作进展和今天的重点汇总，推到通知和会话。只能开关，不能改提示词。';
+const BUILTIN_SUMMARY = '每天 08:00 把昨天的工作进展和今天的重点汇总，推到通知和会话。';
+export const BUILTIN_DESC = `${BUILTIN_SUMMARY}只能开关，不能改提示词。`;
 
 export function automationTitle(row: { builtin?: string | null; title: string }): string {
   return row.builtin === '1' ? BUILTIN_TITLE : row.title;
 }
 
-export function automationDesc(row: { builtin?: string | null; prompt: string }): string {
-  return row.builtin === '1' ? BUILTIN_DESC : row.prompt;
+export function automationDesc(row: { builtin?: string | null; prompt: string; canToggle?: boolean }): string {
+  if (row.builtin !== '1') return row.prompt;
+  return row.canToggle === false ? `${BUILTIN_SUMMARY}由管理员开关，不能改提示词。` : BUILTIN_DESC;
 }

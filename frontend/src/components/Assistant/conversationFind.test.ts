@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AssistantTurn } from './useAssistant';
-import { cycleFindIndex, findCountText, findMatchSnippet, findTurnMatches } from './conversationFind';
+import { advanceFindIndex, cycleFindIndex, findCountText, findMatchSnippet, findTurnMatches, nextTaskSearchState } from './conversationFind';
 
 const turn = (over: Partial<AssistantTurn>): AssistantTurn =>
   ({
@@ -62,5 +62,28 @@ describe('conversationFind · 会话内查找纯逻辑（Q10-26）', () => {
     expect(findCountText(0, 3)).toBe('1/3');
     expect(findCountText(2, 3)).toBe('3/3');
     expect(findCountText(-1, 0)).toBe('0/0');
+  });
+
+  it('Q5-1 D15：查找首次确认从首项开始，之后回车向下、Shift+回车向上并回绕', () => {
+    // 首次确认前计数已显示 1/2（index 0），但还没打开任何一条 → 首次回车必须落在首项
+    expect(advanceFindIndex(0, 2, 1, false)).toEqual({ index: 0, applied: true });
+    // 首次就算按 Shift+Enter（向上）也从首项开始
+    expect(advanceFindIndex(0, 2, -1, false)).toEqual({ index: 0, applied: true });
+    // 已确认后：回车下一条，到末尾回绕
+    expect(advanceFindIndex(0, 2, 1, true)).toEqual({ index: 1, applied: true });
+    expect(advanceFindIndex(1, 2, 1, true)).toEqual({ index: 0, applied: true });
+    // Shift+Enter 上一条，到开头回绕
+    expect(advanceFindIndex(0, 2, -1, true)).toEqual({ index: 1, applied: true });
+    expect(advanceFindIndex(1, 2, -1, true)).toEqual({ index: 0, applied: true });
+    // 没有匹配：不进入已确认态
+    expect(advanceFindIndex(0, 0, 1, false)).toEqual({ index: 0, applied: false });
+    expect(advanceFindIndex(0, 0, 1, true)).toEqual({ index: 0, applied: false });
+    expect(advanceFindIndex(9, 3, 1, true)).toEqual({ index: 0, applied: true });
+  });
+
+  it('Q5-1 D12：任务列表搜索收起时立即清空过滤词，重新展开是空框', () => {
+    expect(nextTaskSearchState(true, '其他季度盘点')).toEqual({ open: false, kw: '' });
+    expect(nextTaskSearchState(false, '')).toEqual({ open: true, kw: '' });
+    expect(nextTaskSearchState(false, '')).toEqual({ open: true, kw: '' });
   });
 });

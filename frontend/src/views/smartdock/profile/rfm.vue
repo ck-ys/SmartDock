@@ -1186,6 +1186,9 @@ onMounted(async () => {
   --el-tag-bg-color: var(--dcs-pill-warn-bg);
   --el-tag-text-color: var(--dcs-pill-warn-ink);
 }
+html[data-skin='t1']:not(.dark) .rfm-page {
+  --dcs-pill-neg-ink: #ac2626;
+}
 .rfm-page :deep(.el-tag--danger) {
   --el-tag-bg-color: var(--dcs-pill-neg-bg);
   --el-tag-text-color: var(--dcs-pill-neg-ink);

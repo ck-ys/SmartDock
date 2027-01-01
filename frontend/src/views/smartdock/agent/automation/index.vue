@@ -37,7 +37,7 @@
         <button type="button" role="tab" aria-selected="true" class="on">定时任务</button>
       </div>
 
-      <!-- 行3：五筛选（全部/进行中/已完成/已暂停/失败——「已完成」=最近一次运行成功）+ 配额 -->
+      <!-- 行3：五筛选（全部/待运行或运行中/上次成功/已暂停/上次失败）+ 配额 -->
       <div class="auto-filters" role="group" aria-label="状态筛选">
         <button
           v-for="f in filters"
@@ -122,6 +122,7 @@
 
           <div class="ac-meta">
             <span class="ac-pill">{{ row.scheduleText }}</span>
+            <span v-if="!matches(row, 'PAUSED') && !resumePending(row, moduleOpen)" class="ac-last">已开启</span>
             <!-- 平台转向 STEP 3：因模块关闭被系统暂停的，这一行改说「哪个模块没开」——照写「下次 …」是在骗人 -->
             <span v-if="lineOf(row).text" class="ac-last" :class="{ bad: lineOf(row).warn }" :title="lineOf(row).title || undefined">
               {{ lineOf(row).text }}
@@ -210,7 +211,7 @@
  * 渲染在工作台主区槽内（/agent 的子路由），左栏/顶栏不动、不出面包屑——点侧栏「自动化」
  * 只换中间这块。元素七行照板：标题副标题 / 定时·闲时两页签 / 五筛选+刷新+创建下拉 /
  * 纯文字提示行 / 两列卡 / 模板四卡。数据全走既有接口（列表/开关/运行/删除），
- * 「已完成」筛选=最近一次运行 SUCCESS（后端 filter 同步补了 SUCCESS 档）。
+ * 「上次成功」筛选=最近一次运行 SUCCESS（后端 filter 同步补了 SUCCESS 档）。
  * 「最近运行」表已并入编辑页「历史」页签（Q4），本页不再重复。
  */
 import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue';
@@ -256,7 +257,7 @@ const MAX_PER_USER = 5;
 const rows = ref<AutomationRow[]>([]);
 const loading = ref(true);
 const failed = ref(false);
-/** 批 A Q3：五筛选（补「已完成」=最近一次 SUCCESS）；页签只剩「定时任务」（G13 撤闲时） */
+/** 批 A Q3：五筛选（补「上次成功」=最近一次 SUCCESS）；页签只剩「定时任务」（G13 撤闲时） */
 const filter = ref<'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED'>('ALL');
 const createOpen = ref(false);
 /** Q5：模板用平台通用静态目录（不依赖任务 demo 模块）；后端 /templates 已同步为通用四项，页面仍走静态目录 */
@@ -279,10 +280,10 @@ const previewDialog = reactive({
 
 const filters = [
   { key: 'ALL' as const, label: '全部' },
-  { key: 'ENABLED' as const, label: '进行中' },
-  { key: 'SUCCESS' as const, label: '已完成' },
+  { key: 'ENABLED' as const, label: '待运行或运行中' },
+  { key: 'SUCCESS' as const, label: '上次成功' },
   { key: 'PAUSED' as const, label: '已暂停' },
-  { key: 'FAILED' as const, label: '失败' }
+  { key: 'FAILED' as const, label: '上次失败' }
 ];
 
 const perms = computed(() => userStore.permissions);

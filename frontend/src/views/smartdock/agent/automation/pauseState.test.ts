@@ -140,14 +140,14 @@ describe('badgeOf · 状态徽标', () => {
     expect(badgeOf(row({ usedModules: ['mission'] }), missionClosed)).toEqual({ text: '已暂停', cls: 'st-paused' });
   });
   it('模块重开后按最近一次运行结果走', () => {
-    expect(badgeOf(row({ pausedByModule: 'mission', lastStatus: 'SUCCESS' }), allOpen)).toEqual({ text: '已完成', cls: 'st-ok' });
+    expect(badgeOf(row({ pausedByModule: 'mission', lastStatus: 'SUCCESS' }), allOpen)).toEqual({ text: '上次成功', cls: 'st-ok' });
     expect(badgeOf(row({ pausedByModule: 'mission' }), allOpen)).toEqual({ text: '还没跑过', cls: 'st-none' });
   });
   it('关闭后徽标一律「已暂停」：内置任务跑过（lastStatus=SUCCESS）也不例外', () => {
     expect(badgeOf(row({ builtin: '1', enabled: '0', lastStatus: 'SUCCESS' }), allOpen)).toEqual({ text: '已暂停', cls: 'st-paused' });
     expect(badgeOf(row({ builtin: '0', enabled: '0', lastStatus: 'FAILED' }), allOpen)).toEqual({ text: '已暂停', cls: 'st-paused' });
   });
-  it('一个任务只归一个状态筛选：进行中 / 已完成 / 已暂停 / 失败 两两互斥', () => {
+  it('待运行或运行中 / 上次成功 / 已暂停 / 上次失败 四种筛选互斥', () => {
     const keys = ['ENABLED', 'SUCCESS', 'PAUSED', 'FAILED'] as const;
     const samples = [
       row({ builtin: '1', enabled: '1', lastStatus: 'SUCCESS' }),
@@ -165,8 +165,8 @@ describe('badgeOf · 状态徽标', () => {
       const badge = badgeOf(r, missionClosed).text;
       const expectedFilter: Record<string, string[]> = {
         已暂停: ['PAUSED'],
-        已完成: ['SUCCESS'],
-        失败: ['FAILED'],
+        上次成功: ['SUCCESS'],
+        上次失败: ['FAILED'],
         运行中: ['ENABLED'],
         错过: ['ENABLED'],
         还没跑过: ['ENABLED']

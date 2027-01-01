@@ -4,7 +4,7 @@
     <template v-if="embedded">
       <header class="caps-h">
         <div class="caps-ht">
-          <p>技能、工具、MCP、知识库、自动化——数量一览，要改到「设置」里。</p>
+          <p>查看可用的技能、工具和知识库，或打开自动化。</p>
         </div>
       </header>
       <div v-if="ovFailed" class="caps-ov-error" role="status">
@@ -394,7 +394,7 @@ import {
 } from '@/api/smartdock/assistant';
 import { listAutomations, type AutomationRow } from '@/api/smartdock/assistant/automation';
 import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type CapSection } from './capsSections';
-import { buildCapsOverviewItems, isKbUnconfiguredError, type CapsOverviewCounts } from './capsOverview';
+import { buildCapsOverviewItems, isKbUnconfiguredError, markCapsCountFailed, type CapsCountKey, type CapsOverviewCounts } from './capsOverview';
 import { getKbConnection, listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';
 
 const route = useRoute();
@@ -434,18 +434,20 @@ async function loadOverviewCounts() {
   ovFailed.value = false;
   knowledgeUnconfigured.value = false;
   let failed = false;
-  const run = async (p: Promise<unknown>, apply: (v: unknown) => void) => {
+  const run = async (key: CapsCountKey, p: Promise<unknown>, apply: (v: unknown) => void) => {
     try {
       apply(await p);
     } catch {
       failed = true;
+      // 失败就清掉这张卡的上次数值（显示「读取失败」），不拿旧数字冒充当前值
+      ovCounts.value = markCapsCountFailed(ovCounts.value, key);
     }
   };
   const skillsReq: Promise<unknown> = editableSkills.value
     ? listAssistantSkillsAdmin()
     : getAssistantSkillCatalog();
   await Promise.all([
-    run(skillsReq, (res) => {
+    run('skills', skillsReq, (res) => {
       const raw = (res as { data?: unknown } | null)?.data;
       ovCounts.value.skills = editableSkills.value
         ? Array.isArray(raw)
@@ -453,11 +455,11 @@ async function loadOverviewCounts() {
           : 0
         : normalizeSkillCatalog(raw).length;
     }),
-    run(getAssistantToolCatalog(), (res) => {
+    run('tools', getAssistantToolCatalog(), (res) => {
       const data = (res as { data?: AssistantToolRow[] } | null)?.data;
       ovCounts.value.tools = Array.isArray(data) ? data.length : 0;
     }),
-    run(canConfig.value ? listAssistantMcpServers() : listAssistantMcpMembers(), (res) => {
+    run('mcp', canConfig.value ? listAssistantMcpServers() : listAssistantMcpMembers(), (res) => {
       const data = (res as { data?: unknown[] } | null)?.data;
       ovCounts.value.mcp = Array.isArray(data) ? data.length : 0;
     }),
@@ -480,7 +482,7 @@ async function loadOverviewCounts() {
           ovCounts.value.knowledge = 0;
           knowledgeUnconfigured.value = true;
         } else {
-          ovCounts.value.knowledge = null;
+          ovCounts.value = markCapsCountFailed(ovCounts.value, 'knowledge');
           failed = true;
         }
       }
@@ -491,7 +493,7 @@ async function loadOverviewCounts() {
       const res = (await listAutomations()) as unknown as { data?: AutomationRow[] };
       ovCounts.value.automation = res?.data?.length ?? 0;
     } catch {
-      ovCounts.value.automation = null;
+      ovCounts.value = markCapsCountFailed(ovCounts.value, 'automation');
       failed = true;
     }
   } else {

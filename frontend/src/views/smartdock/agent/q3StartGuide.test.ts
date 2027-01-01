@@ -89,6 +89,11 @@ describe('Q3-1 企业后台开始使用与租户入口', () => {
     expect(MEMBER_START_CARDS.every((c) => !!c.desc)).toBe(true);
   });
 
+  it('Q6-1 D23：成员用量卡只介绍今日用量和本月估算成本，不再承诺积分', () => {
+    expect(MEMBER_START_CARDS.find((c) => c.key === 'usage')?.desc).toBe('查今天的用量和本月估算成本，只看自己的。');
+    expect(MEMBER_START_CARDS.map((c) => c.desc).join('')).not.toContain('积分');
+  });
+
   it('Q2 方案 1：成员三件事按真实权限收放；有权限才显示入口', () => {
     expect(resolveMemberStartCards(['*:*:*']).map((c) => c.allowed)).toEqual([true, true, true]);
     expect(resolveMemberStartCards(['smartdock:submission:submit', 'smartdock:usage:view']).map((c) => c.allowed)).toEqual([

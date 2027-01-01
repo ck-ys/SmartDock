@@ -310,6 +310,9 @@ onMounted(getList);
 </script>
 
 <style scoped>
+html[data-skin='t1']:not(.dark) .dcs-ops-page {
+  --dcs-pill-neg-ink: #ac2626;
+}
 .dcs-ops-page {
   min-width: 0;
 }

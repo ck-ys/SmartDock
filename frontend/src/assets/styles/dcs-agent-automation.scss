@@ -872,6 +872,7 @@
 }
 .edit-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 18px;
@@ -986,6 +987,13 @@
 /* 手机档（2026-11-06 视觉验收实拍 390）：顶栏只留「返回 + 当前页」，
    面包屑/说明塞不下就藏；卡片操作与次数整块换行，不许把词拆成两行 */
 @media (max-width: 560px) {
+  .auto-filters {
+    column-gap: 2px;
+  }
+  .auto-filters .chip {
+    padding-inline: 4px;
+    height: 36px;
+  }
   .tpl-grid {
     grid-template-columns: 1fr;
   }
