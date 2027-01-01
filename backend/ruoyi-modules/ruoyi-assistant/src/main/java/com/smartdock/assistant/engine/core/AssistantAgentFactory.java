@@ -327,11 +327,14 @@ public class AssistantAgentFactory {
                 tenantCfg.memoryRecallMode(), readOnly);
         }
         Long automationRunId = readOnly ? AutomationBillingContext.currentRunId() : null;
-        Model model = new BillingModelDecorator(
+        // 只读的非自动化运行（专家团汇总）复用父会话 threadId：不给 threadKey，避免模型失败
+        // 的问题行/终局化错挂到父线程正在跑的新一轮 run 上（自动化只读保留原 threadKey 口径）
+        String decoratorThreadKey = readOnly && automationRunId == null ? null : aguiThreadId;
+        BillingModelDecorator billingModel = new BillingModelDecorator(
             new com.smartdock.assistant.engine.security.AssistantPiiModelDecorator(
                 innermost, piiFilter, user.getTenantId()),
             cfg, user.getUserId(), aiBillingService, tenantWalletService,
-            modelPriceService, costLedger, aguiThreadId)
+            modelPriceService, costLedger, decoratorThreadKey)
             // 两层账本批 glm54 P1：运行号建 agent 时带入实例——后续模型调用在
             // boundedElastic 订阅，run 线程 ThreadLocal 读不到，预算/导出会漏算
             .automationRunId(automationRunId)
@@ -351,10 +354,14 @@ public class AssistantAgentFactory {
             .keyPool(providerKeyPool)
             // 2026-11-11 Q2-2 补丁：模型失败侧落问题行——框架对服务商故障不出 RUN_ERROR
             // （活体实证见 BillingModelDecorator#issueRecorder 注释），主链接上捕获链
-            .issueRecorder(runLedgerService)
+            .issueRecorder(runLedgerService);
+        if (!readOnly) {
             // 2026-12-31 Q4：模型失败同步终局化 run（FAILED+问题行+退款），否则 run 挂到
-            // 60s 收割，用户按提示换模型后立刻「再问一次」会被 409 挡成失败
-            .failureFinalizer(runRecorder::finalizeModelFailure);
+            // 60s 收割，用户按提示换模型后立刻「再问一次」会被 409 挡成失败。
+            // 只读运行（自动化 / 专家团汇总）不接：避免共享 threadKey 误杀别人的 run 或误退款
+            billingModel.failureFinalizer(runRecorder::finalizeModelFailure);
+        }
+        Model model = billingModel;
         Toolkit toolkit = newToolkit();
         // S-3 单点化：工具注册+权限规则同循环生成（ToolRegistry 唯一登记处，
         // 替代原 toolkit.registerTool 散调 + buildPermissionContext 硬编码名数组）
@@ -579,11 +586,12 @@ public class AssistantAgentFactory {
                     return t != null && t.isReadOnly();
                 }, aguiThreadId))
             // 外接知识库（WP3）：BLOCK 后本轮不再继续推理——工具结果 BLOCKED 进前端，acting 批结束发停止事件
-            // 审慎专家系统先查（Q1）：每回合首次推理前自动检索一次，结果以 SYSTEM 注入
+            // 审慎专家系统先查（Q1）：每回合首次推理前自动检索一次，结果以 SYSTEM 注入；
+            // 只读运行（自动化/专家团汇总）不参与（attached=false：不先查、不注入、不清别人信号）
             .middleware(new AssistantKnowledgeBlockMiddleware(knowledgeSearchGuard, aguiThreadId))
             .middleware(new AssistantKnowledgePreSearchMiddleware(
                 kbSearchService, expertId, user.getUserId(), expertSnapshot,
-                knowledgeSearchGuard, aguiThreadId, fileTenantId, knowledgePreSearchSignal))
+                knowledgeSearchGuard, aguiThreadId, fileTenantId, knowledgePreSearchSignal, !readOnly))
             // 运行环境与文档工具链板 R4-1（2026-12-08）：工具面按场景裁剪——紧跟 PlanGate 装
             // （PlanGate 先摘计划态写类，本中间件后摘场景无关类）；场景事实每轮重算（Supplier
             // 进 onReasoning 才取），scriptIntent（话里词表 + 上一轮调过 execute）由中间件从

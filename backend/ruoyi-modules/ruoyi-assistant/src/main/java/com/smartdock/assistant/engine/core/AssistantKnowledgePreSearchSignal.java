@@ -37,20 +37,54 @@ public class AssistantKnowledgePreSearchSignal {
         }
     }
 
-    /** 提交本回合系统先查结果（threadId 为空忽略；同 thread 覆盖） */
-    public synchronized void submit(String threadId, Payload payload) {
-        if (threadId == null || threadId.isBlank() || payload == null) {
+    /** 提交本回合系统先查结果（键含租户+用户+线程，防跨租户同 threadId 串号；空线程忽略；同键覆盖） */
+    public synchronized void submit(String tenantId, Long userId, String threadId, Payload payload) {
+        String key = key(tenantId, userId, threadId);
+        if (key == null || payload == null) {
             return;
         }
-        pending.put(threadId, payload);
+        pending.put(key, payload);
     }
 
     /** enricher 取走并清除；无记录返回 null */
-    public synchronized Payload take(String threadId) {
+    public synchronized Payload take(String tenantId, Long userId, String threadId) {
+        String key = key(tenantId, userId, threadId);
+        if (key == null) {
+            return null;
+        }
+        return pending.remove(key);
+    }
+
+    /** 新一轮开始时清掉上一轮未被消费的残留信号，避免跨轮泄漏到非审慎回合 */
+    public synchronized void clear(String tenantId, Long userId, String threadId) {
+        String key = key(tenantId, userId, threadId);
+        if (key != null) {
+            pending.remove(key);
+        }
+    }
+
+    /** 是否存在该 threadId 的待转发信号（不消费；enricher 用来避免每批事件都查 run 归属） */
+    public synchronized boolean hasPendingThread(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            return false;
+        }
+        String suffix = "|" + threadId;
+        for (String key : pending.keySet()) {
+            if (key.endsWith(suffix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 拼接复合键；threadId 为空返回 null；租户段带长度前缀避免分隔符撞键 */
+    static String key(String tenantId, Long userId, String threadId) {
         if (threadId == null || threadId.isBlank()) {
             return null;
         }
-        return pending.remove(threadId);
+        String tenant = tenantId == null ? "" : tenantId;
+        String user = userId == null ? "" : String.valueOf(userId);
+        return tenant.length() + ":" + tenant + "|" + user + "|" + threadId;
     }
 
     static List<Map<String, Object>> referencesValue(List<KbReferenceVo> references) {

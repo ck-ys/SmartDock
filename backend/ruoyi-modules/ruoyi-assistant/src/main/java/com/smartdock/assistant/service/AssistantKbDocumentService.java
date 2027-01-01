@@ -242,17 +242,31 @@ public class AssistantKbDocumentService {
             return new KbDocumentListVo(List.of(), false, null);
         }
         String requestedKbId = (kbId == null || kbId.isBlank()) ? null : kbId.trim();
+        // 只列当前租户连接勾选允许的库：指定不在允许范围的 kbId 不拉外部、也不回本地行
+        Set<String> allowedKbIds = normalizeAllowedKbIds(connectionService.allowedKbIds(conn));
+        if (requestedKbId != null && !allowedKbIds.contains(requestedKbId)) {
+            return new KbDocumentListVo(List.of(), false, null);
+        }
         List<KbDocument> rows = requestedKbId != null
             ? documentMapper.selectByTenantConnectionKb(tenantId, conn.getId(), requestedKbId)
             : documentMapper.selectByTenantConnection(tenantId, conn.getId());
         if (rows == null) {
             rows = List.of();
         }
+        // 本地台账同样只保留允许库的行（历史库/已取消勾选的库不展示、不触发外呼）
+        List<KbDocument> allowedRows = new ArrayList<>(rows.size());
+        for (KbDocument row : rows) {
+            String rowKbId = row == null || row.getKbId() == null ? null : row.getKbId().trim();
+            if (rowKbId != null && allowedKbIds.contains(rowKbId)) {
+                allowedRows.add(row);
+            }
+        }
+        rows = allowedRows;
 
         List<ExternalDocument> externalDocs = new ArrayList<>();
         boolean externalUnavailable = false;
         String externalMessage = null;
-        List<String> targetKbIds = resolveExternalKbIds(conn, requestedKbId, rows);
+        List<String> targetKbIds = resolveExternalKbIds(allowedKbIds, requestedKbId);
         if (!targetKbIds.isEmpty()) {
             try {
                 KnowledgeProvider provider = providerRegistry.requireAvailable(conn.getProvider());
@@ -300,27 +314,25 @@ public class AssistantKbDocumentService {
         return new KbDocumentListVo(items, externalUnavailable, externalMessage);
     }
 
-    /** 拉外部文档的目标知识库：指定 kbId 时只拉该库；未指定时按连接允许范围 + 本地台账涉及库逐个拉取 */
-    private List<String> resolveExternalKbIds(KbConnection conn, String requestedKbId,
-                                              List<KbDocument> rows) {
+    /** 拉外部文档的目标知识库：只允许连接勾选允许的库；指定 kbId 不在允许范围返回空 */
+    private List<String> resolveExternalKbIds(Set<String> allowedKbIds, String requestedKbId) {
         if (requestedKbId != null) {
-            return List.of(requestedKbId);
+            return allowedKbIds.contains(requestedKbId) ? List.of(requestedKbId) : List.of();
         }
-        Set<String> kbIds = new LinkedHashSet<>();
-        List<String> allowed = connectionService.allowedKbIds(conn);
-        if (allowed != null) {
-            for (String id : allowed) {
-                if (id != null && !id.isBlank()) {
-                    kbIds.add(id.trim());
-                }
+        return new ArrayList<>(allowedKbIds);
+    }
+
+    private static Set<String> normalizeAllowedKbIds(List<String> allowed) {
+        Set<String> out = new LinkedHashSet<>();
+        if (allowed == null) {
+            return out;
+        }
+        for (String id : allowed) {
+            if (id != null && !id.isBlank()) {
+                out.add(id.trim());
             }
         }
-        for (KbDocument row : rows) {
-            if (row.getKbId() != null && !row.getKbId().isBlank()) {
-                kbIds.add(row.getKbId().trim());
-            }
-        }
-        return new ArrayList<>(kbIds);
+        return out;
     }
 
     /** 分页拉取单个知识库的外部文档，直到返回短页或达到安全上限 */

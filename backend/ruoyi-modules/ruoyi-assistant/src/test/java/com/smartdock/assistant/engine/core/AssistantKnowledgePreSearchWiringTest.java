@@ -28,8 +28,8 @@ class AssistantKnowledgePreSearchWiringTest {
             .as("工厂必须注册系统先查中间件")
             .contains(".middleware(newAssistantKnowledgePreSearchMiddleware(");
         assertThat(compact)
-            .as("工厂必须把专家快照、共享守卫、thread、租户与信号仓传给中间件")
-            .contains("kbSearchService,expertId,user.getUserId(),expertSnapshot,knowledgeSearchGuard,aguiThreadId,fileTenantId,knowledgePreSearchSignal)");
+            .as("工厂必须把专家快照、共享守卫、thread、租户与信号仓传给中间件，且只读运行不参与")
+            .contains("kbSearchService,expertId,user.getUserId(),expertSnapshot,knowledgeSearchGuard,aguiThreadId,fileTenantId,knowledgePreSearchSignal,!readOnly)");
         assertThat(compact)
             .as("工厂必须注入系统先查信号仓")
             .contains("privatefinalAssistantKnowledgePreSearchSignalknowledgePreSearchSignal;");
@@ -46,7 +46,8 @@ class AssistantKnowledgePreSearchWiringTest {
         assertThat(src)
             .contains("setKnowledgePreSearchSignal(AssistantKnowledgePreSearchSignal")
             .contains("\"knowledge_pre_search\"")
-            .contains("knowledgePreSearchSignal.take(context.getThreadId())");
+            .contains("knowledgePreSearchSignal.take(run.getTenantId(), run.getUserId(), context.getThreadId())")
+            .contains("actionService.findRun(context.getRunId())");
     }
 
     private static String sourceOf(String rel) throws Exception {

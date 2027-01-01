@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
  * 让用户换模型后立刻点「再问一次」不再被 409 上一轮还在生成中挡住；同一 run
  * 重复终局化只退一次额度（防模型错误与迟到终态双退）。</p>
  */
+@Tag("local")
 @Tag("dev")
 @ExtendWith(MockitoExtension.class)
 class AssistantRunRecorderModelFailureUnitTest {
@@ -96,5 +97,31 @@ class AssistantRunRecorderModelFailureUnitTest {
         recorder.finalizeModelFailure(null, "quota_daily", "detail");
 
         verifyNoInteractions(runLedgerService, dailyQuota);
+    }
+
+    @Test
+    void 工厂只给主对话接终局化_只读运行不接且汇总不带threadKey() throws Exception {
+        String src = sourceOf("src/main/java/com/smartdock/assistant/engine/core/AssistantAgentFactory.java");
+        String compact = src.replaceAll("\\s+", "");
+
+        org.assertj.core.api.Assertions.assertThat(compact)
+            .contains("if(!readOnly){")
+            .contains("billingModel.failureFinalizer(runRecorder::finalizeModelFailure);")
+            .contains("decoratorThreadKey=readOnly&&automationRunId==null?null:aguiThreadId;");
+    }
+
+    private static String sourceOf(String rel) throws Exception {
+        java.nio.file.Path p = java.nio.file.Paths.get("").toAbsolutePath();
+        while (p != null) {
+            for (java.nio.file.Path base : java.util.List.of(p.resolve(rel),
+                p.resolve("ruoyi-modules/ruoyi-assistant").resolve(rel),
+                p.resolve("backend/ruoyi-modules/ruoyi-assistant").resolve(rel))) {
+                if (java.nio.file.Files.isRegularFile(base)) {
+                    return java.nio.file.Files.readString(base, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            p = p.getParent();
+        }
+        throw new IllegalStateException("找不到文件：" + rel);
     }
 }

@@ -47,6 +47,8 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
     private final String threadId;
     private final String tenantId;
     private final AssistantKnowledgePreSearchSignal signal;
+    /** 是否参与本会话（只读运行/专家团汇总不挂：不先查、不注入、也不清理别人信号） */
+    private final boolean attached;
 
     /** 本回合先查结果（同轮后续推理循环复用注入文本，不重复检索） */
     private volatile TurnOutcome turnOutcome;
@@ -57,6 +59,16 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
                                                  KnowledgeSearchGuard guard,
                                                  String threadId, String tenantId,
                                                  AssistantKnowledgePreSearchSignal signal) {
+        this(searchService, expertId, userId, expertSnapshot, guard, threadId, tenantId, signal, true);
+    }
+
+    public AssistantKnowledgePreSearchMiddleware(AssistantKbSearchService searchService,
+                                                 Long expertId, Long userId,
+                                                 ExpertSnapshot expertSnapshot,
+                                                 KnowledgeSearchGuard guard,
+                                                 String threadId, String tenantId,
+                                                 AssistantKnowledgePreSearchSignal signal,
+                                                 boolean attached) {
         this.searchService = searchService;
         this.expertId = expertId;
         this.userId = userId;
@@ -66,6 +78,7 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
         this.threadId = threadId;
         this.tenantId = tenantId;
         this.signal = signal;
+        this.attached = attached;
     }
 
     @Override
@@ -76,14 +89,18 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
     @Override
     public Flux<AgentEvent> onAgent(Agent agent, RuntimeContext ctx, AgentInput input,
                                     Function<AgentInput, Flux<AgentEvent>> next) {
-        if (!enabled()) {
+        if (!attached) {
             return next.apply(input);
+        }
+        if (!enabled()) {
+            return next.apply(input).doOnSubscribe(s -> clearSignal());
         }
         return next.apply(input).doOnSubscribe(s -> {
             if (guard != null) {
                 guard.beginTurn(threadId);
             }
             turnOutcome = null;
+            clearSignal();
         });
     }
 
@@ -113,6 +130,7 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
         if (query.isEmpty()) {
             return next.apply(input);
         }
+        String logQuery = KnowledgePreSearchQuery.currentQuestion(input.messages());
         if (guard.isBlocked(threadId) || !guard.tryAcquire(threadId)) {
             return next.apply(input);
         }
@@ -121,7 +139,7 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
         try {
             result = searchService == null ? null
                 : searchService.search(tenantId, userId, expertId, binding, query,
-                    KbCallLog.TRIGGER_SYSTEM);
+                    KbCallLog.TRIGGER_SYSTEM, logQuery.isEmpty() ? query : logQuery);
         } catch (RuntimeException e) {
             // 不记录异常消息，避免把地址或令牌带进日志与提示词
             log.warn("审慎专家系统先查失败 threadId={} type={}", threadId,
@@ -172,8 +190,20 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
     }
 
     private boolean enabled() {
-        return expertSnapshot != null && expertSnapshot.kbEnforced()
+        return attached && expertSnapshot != null && expertSnapshot.kbEnforced()
             && binding != null && binding.effective();
+    }
+
+    private void clearSignal() {
+        if (signal == null) {
+            return;
+        }
+        try {
+            signal.clear(tenantId, userId, threadId);
+        } catch (RuntimeException e) {
+            log.warn("审慎专家系统先查信号清理失败 threadId={} type={}", threadId,
+                e.getClass().getSimpleName());
+        }
     }
 
     private void submitSignal(String status, List<KbReferenceVo> references, String query) {
@@ -181,7 +211,7 @@ public class AssistantKnowledgePreSearchMiddleware implements MiddlewareBase {
             return;
         }
         try {
-            signal.submit(threadId, new AssistantKnowledgePreSearchSignal.Payload(
+            signal.submit(tenantId, userId, threadId, new AssistantKnowledgePreSearchSignal.Payload(
                 status, references, query));
         } catch (RuntimeException e) {
             log.warn("审慎专家系统先查信号提交失败 threadId={} type={}", threadId,

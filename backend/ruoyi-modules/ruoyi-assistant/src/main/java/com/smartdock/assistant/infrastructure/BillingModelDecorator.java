@@ -134,6 +134,10 @@ public class BillingModelDecorator implements Model {
     /** 2026-12-31 Q4：模型失败同步终局化回调（null=旧路径，仅落问题行不终局化） */
     private ModelFailureFinalizer failureFinalizer;
 
+    /** 2026-12-31 Q4 审查回修：本实例模型流订阅代次——只有最新一次订阅的迟到错误才允许终局化，
+     *  旧轮迟到 doOnError 不许把同 thread 新一轮正常 RUNNING 误判 FAILED */
+    private final AtomicLong streamGeneration = new AtomicLong();
+
     /** 两层账本批 glm54 P1：自动化运行号（构造时捕获；null=非自动化调用） */
     private Long automationRunId;
 
@@ -259,11 +263,16 @@ public class BillingModelDecorator implements Model {
      * 在途 run 不落。走带闸门入口（终审 P2-1）：反查与落库之间 run 若已终局化/换发
      * 新轮，服务端回查状态后丢弃，防幽灵问题行。异常全吞：问题行绝不连坐计费主流。
      */
-    private void recordModelFailureIssue(Throwable err) {
+    private void recordModelFailureIssue(Throwable err, long generation) {
         if (runLedgerService == null || threadKey == null || threadKey.isBlank()) {
             return;
         }
         try {
+            if (failureFinalizer != null && generation != streamGeneration.get()) {
+                // 旧订阅迟到错误（取消/中断后延迟到达）：当前已有更新的模型流订阅，
+                // 不能按 thread 最新 RUNNING 反查去终局化新一轮的 run
+                return;
+            }
             String runId = runLedgerService.latestRunningRunIdOfThread(config.getTenantId(), userId, threadKey);
             if (runId == null) {
                 return;
@@ -444,6 +453,7 @@ public class BillingModelDecorator implements Model {
             }
         }
         long seq = serverSeq.incrementAndGet();
+        final long generation = streamGeneration.incrementAndGet();
         long startAt = System.currentTimeMillis();
         AtomicReference<ChatUsage> lastUsage = new AtomicReference<>();
         AtomicLong replyChars = new AtomicLong();
@@ -481,7 +491,7 @@ public class BillingModelDecorator implements Model {
                 }
                 // 2026-11-11 Q2-2 补丁：服务商故障侧的问题行捕获（须在下方 onErrorMap
                 // 之前——doOnError 天然在映射前，拿到的还是原始错误）
-                recordModelFailureIssue(err);
+                recordModelFailureIssue(err, generation);
             })
             .doOnComplete(() -> {
                 if (keyPool != null) {

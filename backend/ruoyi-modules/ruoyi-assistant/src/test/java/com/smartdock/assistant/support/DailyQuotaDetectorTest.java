@@ -26,8 +26,8 @@ class DailyQuotaDetectorTest {
             "429 Too Many Requests: free models per day exceeded",
             "daily free limit reached",
             "free tier daily quota exceeded",
-            "tier daily limit",
-            "Daily limit reached for this model",
+            "daily free quota exceeded",
+            "Daily limit reached for this free model",
             "quota exceeded for today",
             "DAILY FREE QUOTA EXCEEDED",
             "今日免费额度已用完",
@@ -65,6 +65,11 @@ class DailyQuotaDetectorTest {
             "usage limit reached",
             "free models are currently unavailable",
             "daily report failed",
+            "tier daily limit reached",
+            "Daily limit reached for this model",
+            "Premium tier daily quota exceeded",
+            "今日免费模型请求过于频繁，请稍后再试",
+            "免费试用今日到期，余额不足请充值",
             "模型额度或频率已到上限（服务商回了 429），约 30 秒后可再试。也可以在输入框敲「/模型」换一个模型"
         );
         for (String sample : negatives) {

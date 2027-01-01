@@ -141,10 +141,25 @@ public class AssistantEventEnricher implements AguiEventEnricher {
 
     private AssistantKnowledgePreSearchSignal.Payload takeKnowledgePreSearch(
         io.agentscope.core.agui.adapter.strategy.AguiStreamContext context) {
-        if (knowledgePreSearchSignal == null || context == null || context.getThreadId() == null) {
+        if (knowledgePreSearchSignal == null || context == null || context.getThreadId() == null
+            || actionService == null || context.getRunId() == null) {
             return null;
         }
-        return knowledgePreSearchSignal.take(context.getThreadId());
+        // 信号键含租户+用户+线程：先按 thread 判有无待转发（通常为空，避免每批事件查库），
+        // 有才按 runId 反查归属取用——流线程无登录态，不能靠 threadId 裸取（跨租户同 thread 会串号）
+        if (!knowledgePreSearchSignal.hasPendingThread(context.getThreadId())) {
+            return null;
+        }
+        try {
+            AssistantRun run = actionService.findRun(context.getRunId());
+            if (run == null) {
+                return null;
+            }
+            return knowledgePreSearchSignal.take(run.getTenantId(), run.getUserId(), context.getThreadId());
+        } catch (Exception e) {
+            log.warn("[KnowledgePreSearch] 信号取用失败（不连坐事件流）：{}", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     @Override

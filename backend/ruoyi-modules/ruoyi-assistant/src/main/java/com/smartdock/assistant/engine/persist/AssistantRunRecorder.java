@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -197,8 +198,15 @@ public class AssistantRunRecorder {
      *  已被清，零事件收割器会抢赢真终态（COMPLETED 被改写 client-disconnect+误退额度）；
      *  finishRun 提交前登记、写完撤岗，收割器见此键让行 */
     private final java.util.Set<String> terminalWritePending = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** 2026-12-31 Q4：同一 run 只退一次回合额度（模型失败同步终局化与迟到终态可能都回读到 FAILED） */
-    private final java.util.Set<String> refundedRunIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Q4：同一 run 只退一次回合额度（有界 LRU，不清空整表）；退款异常时撤回登记允许补偿重试 */
+    private static final int REFUND_DEDUPE_MAX = 10000;
+    private final Map<String, Boolean> refundedRunIds = Collections.synchronizedMap(
+        new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > REFUND_DEDUPE_MAX;
+            }
+        });
 
     /**
      * 2026-11-11 拍板 Q4-2：run 级「产出过正文 / 调过工具」标记——正常收尾两者皆无
@@ -1320,27 +1328,36 @@ public class AssistantRunRecorder {
      *  查不到模式（纯函数单测无 Spring 上下文/订阅查询闪断）按钱包口径退，
      *  与 billingAwareLimits 的 fail-open 及既有行为一致。 */
     private void refundIfWallet(String runId, String tenantId, Long userId) {
+        boolean claimed = false;
         if (runId != null) {
-            if (refundedRunIds.size() >= 10000) {
-                refundedRunIds.clear();
+            synchronized (refundedRunIds) {
+                if (refundedRunIds.containsKey(runId)) {
+                    log.debug("[AssistantRecorder] 失败回合已退过，跳过重复退款 runId={}", runId);
+                    return;
+                }
+                refundedRunIds.put(runId, Boolean.TRUE);
             }
-            if (!refundedRunIds.add(runId)) {
-                log.debug("[AssistantRecorder] 失败回合已退过，跳过重复退款 runId={}", runId);
-                return;
-            }
+            claimed = true;
         }
         try {
-            com.smartdock.assistant.service.AssistantUserQuotaService quotaService =
-                org.dromara.common.core.utils.SpringUtils.getBean(
-                    com.smartdock.assistant.service.AssistantUserQuotaService.class);
-            if (quotaService.billingAwareLimits(tenantId, userId).creditsMode()) {
-                log.debug("[AssistantRecorder] credits 订阅租户退款跳过 tenant={} user={}", tenantId, userId);
-                return;
+            try {
+                com.smartdock.assistant.service.AssistantUserQuotaService quotaService =
+                    org.dromara.common.core.utils.SpringUtils.getBean(
+                        com.smartdock.assistant.service.AssistantUserQuotaService.class);
+                if (quotaService.billingAwareLimits(tenantId, userId).creditsMode()) {
+                    log.debug("[AssistantRecorder] credits 订阅租户退款跳过 tenant={} user={}", tenantId, userId);
+                    return;
+                }
+            } catch (Exception ignore) {
+                // 无上下文/闪断：按钱包口径退（fail-open 同款）
             }
-        } catch (Exception ignore) {
-            // 无上下文/闪断：按钱包口径退（fail-open 同款）
+            dailyQuota.refundTurn(tenantId, userId);
+        } catch (RuntimeException e) {
+            if (claimed) {
+                refundedRunIds.remove(runId);
+            }
+            throw e;
         }
-        dailyQuota.refundTurn(tenantId, userId);
     }
 
     /** 收割路径取 run 租户（步骤掩码用；查不到返回 null 由掩码侧跳过） */

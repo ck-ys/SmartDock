@@ -78,6 +78,7 @@ class AssistantKbDocumentServiceTest {
         when(connectionService.requireEnabledConnection(TENANT)).thenReturn(connection);
         when(connectionService.findConnectionByTenant(TENANT)).thenReturn(connection);
         when(connectionService.findConnection(TENANT, 100L)).thenReturn(connection);
+        when(connectionService.allowedKbIds(connection)).thenReturn(List.of("kb-1", "kb-2"));
         when(connectionService.decryptCredential(connection)).thenReturn(KEY);
         when(registry.requireAvailable("WEKNORA")).thenReturn(provider);
         when(documentMapper.insertDocument(any())).thenReturn(1);
@@ -622,6 +623,33 @@ class AssistantKbDocumentServiceTest {
         verify(documentMapper, never()).selectByTenantConnection(anyString(), anyLong());
         verify(provider).listDocuments(connection, KEY, "kb-2", 1, 100);
         verify(provider, never()).listDocuments(any(), anyString(), eq("kb-1"), anyInt(), anyInt());
+    }
+
+    @Test
+    void listRejectsKbIdOutsideAllowedScopeWithoutExternalCall() {
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-other");
+
+        assertThat(out.items()).isEmpty();
+        assertThat(out.externalUnavailable()).isFalse();
+        verify(documentMapper, never()).selectByTenantConnectionKb(anyString(), anyLong(), eq("kb-other"));
+        verify(provider, never()).listDocuments(any(), anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    void listWithoutKbIdDropsLocalRowsFromKbsNotAllowed() {
+        KbDocument allowed = doc(1L, KbDocumentStatus.READY, "ext-1");
+        KbDocument notAllowed = doc(2L, KbDocumentStatus.READY, "ext-old");
+        notAllowed.setKbId("kb-old");
+        when(documentMapper.selectByTenantConnection(TENANT, 100L)).thenReturn(List.of(allowed, notAllowed));
+        when(connectionService.allowedKbIds(connection)).thenReturn(List.of("kb-1"));
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "a.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, null);
+
+        assertThat(out.items()).hasSize(1);
+        assertThat(out.items().get(0).kbId()).isEqualTo("kb-1");
+        verify(provider, never()).listDocuments(any(), anyString(), eq("kb-old"), anyInt(), anyInt());
     }
 
     @Test

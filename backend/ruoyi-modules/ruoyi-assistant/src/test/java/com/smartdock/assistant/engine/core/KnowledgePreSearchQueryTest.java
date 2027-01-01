@@ -140,4 +140,16 @@ class KnowledgePreSearchQueryTest {
         String question = "请说明公司关于员工加班调休和节假日值班补偿的具体规定以及申请审批流程";
         assertThat(KnowledgePreSearchQuery.isFollowUp(question)).isFalse();
     }
+
+    @Test
+    void currentQuestion只取本轮问题_不含上一轮助手回答() {
+        List<Msg> messages = List.of(
+            user("年假几天"),
+            assistant("员工每年有5天年假"),
+            user("  那\n病假呢？  "));
+        assertThat(KnowledgePreSearchQuery.currentQuestion(messages)).isEqualTo("那 病假呢？");
+        assertThat(KnowledgePreSearchQuery.compose(messages)).contains("上一轮答：员工每年有5天年假");
+        assertThat(KnowledgePreSearchQuery.currentQuestion(List.of(assistant("只有回答")))).isEmpty();
+        assertThat(KnowledgePreSearchQuery.currentQuestion(null)).isEmpty();
+    }
 }

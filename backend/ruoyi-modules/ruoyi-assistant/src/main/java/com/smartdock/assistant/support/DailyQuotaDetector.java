@@ -26,23 +26,25 @@ public final class DailyQuotaDetector {
     public static final String MESSAGE = "今天的免费额度已用完（服务商回了 429），明天恢复；请换一个模型再问";
 
     /**
-     * 英文阳性短语（不区分大小写）：free-models-per-day / daily free / free tier daily /
-     * tier daily / daily limit reached|exceeded / quota exceeded for today，以及结构化码本身。
+     * 英文阳性短语（不区分大小写）：free-models-per-day / daily free / free tier daily limit|quota /
+     * daily limit|quota reached|exceeded + free|today 共现 / quota exceeded for today，以及结构化码本身。
+     * 「tier daily」「daily limit reached」单独出现不算——付费档日限/模型日限可能是普通 429 语义。
      */
     private static final Pattern EN_PATTERN = Pattern.compile(
         "(?i)(?:"
             + "free[-_ ]?models?[-_ ]?per[-_ ]?day"
             + "|daily[\\s_-]+free"
             + "|free[\\s_-]+daily"
-            + "|tier[\\s_-]+daily"
-            + "|daily[\\s_-]+limit[\\s_-]+(?:reached|exceeded)"
+            + "|free[\\s\\S]{0,40}?daily[\\s_-]+(?:limit|quota)[\\s_-]+(?:reached|exceeded)"
+            + "|daily[\\s_-]+(?:limit|quota)[\\s_-]+(?:reached|exceeded)[\\s\\S]{0,40}?(?:free|today)"
             + "|quota[\\s_-]+exceeded[\\s_-]+for[\\s_-]+today"
             + "|quota_daily"
             + ")");
 
-    /** 中文阳性必须同时含「免费」与「今日/今天/当天/每日/每天」，避免误伤积分/预算/对话额度文案 */
+    /** 中文阳性必须同时含「免费」+「今日/今天/当天/每日/每天」+「耗尽词」，避免误伤积分/预算/普通限流 */
     private static final Pattern ZH_FREE = Pattern.compile("免费");
     private static final Pattern ZH_DAILY = Pattern.compile("今日|今天|当天|每日|每天");
+    private static final Pattern ZH_CONSUMED = Pattern.compile("用完|用尽|用光|用掉|耗尽|上限|超出");
 
     private DailyQuotaDetector() {
     }
@@ -55,7 +57,8 @@ public final class DailyQuotaDetector {
         if (EN_PATTERN.matcher(text).find()) {
             return true;
         }
-        return ZH_FREE.matcher(text).find() && ZH_DAILY.matcher(text).find();
+        return ZH_FREE.matcher(text).find() && ZH_DAILY.matcher(text).find()
+            && ZH_CONSUMED.matcher(text).find();
     }
 
     /** 错误链（含 cause 与 suppressed）任意一层命中即 true；防环、限深 */

@@ -61,6 +61,22 @@ public final class KnowledgePreSearchQuery {
         return composeWithPrevious(current, prevQ, prevA);
     }
 
+    /**
+     * 本轮问题（最后一条 USER 文本，归一化并裁剪到 500 字）：只用于写调用日志，
+     * 不含上一轮问答，避免把上一轮助手回答写进 kb_call_log。
+     */
+    public static String currentQuestion(List<Msg> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return "";
+        }
+        int currentIdx = lastUserIndex(messages, messages.size() - 1);
+        if (currentIdx < 0) {
+            return "";
+        }
+        String current = normalizeText(textOf(messages.get(currentIdx)));
+        return current.isEmpty() ? "" : clip(current, MAX_QUERY_CHARS);
+    }
+
     /** 本轮文本是否按追问处理（短句 ≤30 字，或关键词开头/结尾） */
     public static boolean isFollowUp(String text) {
         if (text == null) {

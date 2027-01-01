@@ -543,4 +543,24 @@ class AssistantKbSearchServiceTest {
         assertThat(out.references()).hasSize(1);
         assertThat(out.references().get(0).fileName()).isEqualTo("员工手册.pdf");
     }
+
+    @Test
+    void systemPreSearchLogsOnlyCurrentQuestionWhileProviderGetsFullQuery() {
+        when(provider.search(any(), anyString(), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+        String fullQuery = "上一轮问：年假几天 上一轮答：员工每年有5天年假 本轮问：那病假呢？";
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), fullQuery,
+            KbCallLog.TRIGGER_SYSTEM, "那病假呢？");
+
+        ArgumentCaptor<KbSearchQuery> req = ArgumentCaptor.forClass(KbSearchQuery.class);
+        verify(provider).search(eq(connection), eq(KEY), req.capture());
+        assertThat(req.getValue().query()).isEqualTo(fullQuery);
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper).insert(logCap.capture());
+        assertThat(logCap.getValue().getQueryText()).isEqualTo("那病假呢？");
+        assertThat(logCap.getValue().getQueryHash())
+            .isEqualTo(AssistantKbSearchService.sha256Hex("那病假呢？"));
+        assertThat(logCap.getValue().getTriggerType()).isEqualTo(KbCallLog.TRIGGER_SYSTEM);
+    }
 }

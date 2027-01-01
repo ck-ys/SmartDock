@@ -7,6 +7,7 @@ import com.smartdock.domain.AiConfig;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.TenantWalletService;
+import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.utils.SpringUtils;
@@ -21,6 +22,7 @@ import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ConfigurableApplicationContext;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -177,5 +179,31 @@ class BillingModelDecoratorDailyQuotaTest {
         verify(finalizer).finalizeFailure(eq("run-fin"), eq("quota_daily"), contains("free-models-per-day"));
         verify(runLedgerService, never()).recordRunIssueForRunningRun(anyString(), anyString(), anyString());
         verify(delegate, times(1)).stream(any(), any(), any());
+    }
+
+    @Test
+    void staleStreamErrorAfterNewerSubscription_doesNotFinalizeNewRun() {
+        AtomicReference<FluxSink<ChatResponse>> firstSink = new AtomicReference<>();
+        Flux<ChatResponse> firstStream = Flux.create(firstSink::set);
+        when(delegate.stream(any(), any(), any())).thenReturn(firstStream, Flux.error(
+            new RuntimeException("HTTP 429 free-models-per-day limit exceeded")));
+        when(runLedgerService.latestRunningRunIdOfThread("000000", 42L, "th-stale")).thenReturn("run-new");
+        BillingModelDecorator.ModelFailureFinalizer finalizer =
+            mock(BillingModelDecorator.ModelFailureFinalizer.class);
+        BillingModelDecorator dec = decorator("th-stale").failureFinalizer(finalizer);
+
+        AtomicReference<Throwable> oldErr = new AtomicReference<>();
+        AtomicReference<Throwable> newErr = new AtomicReference<>();
+        dec.stream(List.of(), List.of(), null).subscribe(v -> { }, oldErr::set);
+        dec.stream(List.of(), List.of(), null).subscribe(v -> { }, newErr::set);
+
+        verify(finalizer).finalizeFailure(eq("run-new"), eq("quota_daily"), contains("free-models-per-day"));
+
+        // 旧订阅的迟到错误不得再按 thread 最新 RUNNING 终局化（此时最新已是 run-new）
+        firstSink.get().error(new RuntimeException("HTTP 429 free-models-per-day limit exceeded"));
+
+        verify(finalizer, times(1)).finalizeFailure(anyString(), anyString(), anyString());
+        verify(runLedgerService, times(1))
+            .latestRunningRunIdOfThread("000000", 42L, "th-stale");
     }
 }

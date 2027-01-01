@@ -290,3 +290,33 @@ WHERE NOT EXISTS (
       FROM pg_indexes
      WHERE schemaname = 'public' AND indexname = 'idx_kb_call_log_time'
 );
+
+-- 审慎专家先查触发方式与当天免费额度码自检（20261231）：输出应为 0 行（没有 missing_schema_item）
+-- 期望 = kb_call_log.trigger_type 列 + 两个检查约束（trigger_type 含 SYSTEM/TOOL、issue.code 含 quota_daily）；
+-- 存量库升级漏跑 20261231_assistant_run_issue_code_quota_daily.sql / 20261231_kb_call_log_trigger_type.sql 时这里会报。
+SELECT item AS missing_schema_item
+FROM unnest(ARRAY[
+    'column:public.kb_call_log.trigger_type',
+    'constraint:public.kb_call_log.ck_kb_call_log_trigger_type',
+    'constraint:public.assistant_run_issue.ck_asst_issue_code'
+]) AS item
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE 'column:' || col.table_schema || '.' || col.table_name || '.' || col.column_name = item
+)
+AND NOT EXISTS (
+    SELECT 1
+      FROM pg_constraint con
+      JOIN pg_class rel ON rel.oid = con.conrelid
+      JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+     WHERE 'constraint:' || ns.nspname || '.' || rel.relname || '.' || con.conname = item
+       AND (item NOT IN ('constraint:public.assistant_run_issue.ck_asst_issue_code',
+                         'constraint:public.kb_call_log.ck_kb_call_log_trigger_type')
+            OR (item = 'constraint:public.assistant_run_issue.ck_asst_issue_code'
+                AND pg_get_constraintdef(con.oid) LIKE '%quota_daily%')
+            OR (item = 'constraint:public.kb_call_log.ck_kb_call_log_trigger_type'
+                AND pg_get_constraintdef(con.oid) LIKE '%SYSTEM%'
+                AND pg_get_constraintdef(con.oid) LIKE '%TOOL%'))
+)
+ORDER BY item;
