@@ -27,6 +27,8 @@ vi.mock('@/store/modules/user', () => ({
 }));
 
 import { createApp, h, nextTick } from 'vue';
+import { getCreditPlans } from '@/api/smartdock/ai-credit';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import Page, {
   customerSafeRules,
   customerTextBlocked,
@@ -148,6 +150,40 @@ describe('客户页纯函数', () => {
     expect(el.textContent).toContain('当前订阅');
     app.unmount();
     el.remove();
+  });
+});
+
+describe('扣费方式与当前订阅一致', () => {
+  it.each([
+    [false, true, false, '已暂停', '未开启自动扣余额，续费或购买套餐后恢复'],
+    [false, true, true, '钱包余额', '按实际用量扣钱包'],
+    [false, false, false, '钱包余额', '按实际用量扣钱包'],
+    [true, false, false, '套餐积分', '套餐用完暂停'],
+    [true, false, true, '套餐 + 余额', '套餐用完自动扣余额']
+  ] as const)('生效 %s，到期 %s，自动扣余额 %s', async (subscribed, subscriptionExpired, walletFallbackEnabled, value, hint) => {
+    const response = { data: { summary: { subscribed, endTime: null }, subscriptionExpired, walletFallbackEnabled, walletBalance: 120 } };
+    vi.mocked(getCreditPlans).mockResolvedValueOnce(response as Awaited<ReturnType<typeof getCreditPlans>>);
+    const el = document.createElement('div');
+    const app = createApp(Page);
+    app.directive('hasPermi', {});
+    app.component('OperationsPageHeader', OperationsPageHeader);
+    app.mount(el);
+    try {
+      const initial = el.querySelector('.dcs-ops-metrics')?.textContent || '';
+      await nextTick();
+      await nextTick();
+      const metric = el.querySelectorAll('.dcs-ops-metric')[1];
+      expect(metric?.querySelector('strong')?.textContent).toBe(value);
+      expect(metric?.textContent).toContain(hint);
+      expect(el.querySelector('.wallet-bar__value')?.textContent).toBe('¥120.00');
+      expect(initial).not.toContain('按实际用量扣钱包');
+      if (subscriptionExpired && !walletFallbackEnabled) {
+        expect(el.querySelector('.sub-hero__hint')?.textContent).toContain('续费或购买新套餐后恢复');
+        expect(el.textContent).not.toContain('请自行开启');
+      }
+    } finally {
+      app.unmount();
+    }
   });
 });
 

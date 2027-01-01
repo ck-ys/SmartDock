@@ -4,7 +4,7 @@
       title="套餐与加油包"
       eyebrow="AI 配置与用量"
       subtitle="1 积分 = 1 分钱；扣减顺序：套餐周池 → 加油包 → 钱包余额（需开启自动扣余额）。"
-      :metrics="headerMetrics"
+      :metrics="subscriptionKnown ? headerMetrics : []"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="reloadAll">刷新</el-button>
@@ -42,7 +42,7 @@
       </template>
 
       <el-alert
-        v-if="subscriptionState === 'expired'"
+        v-if="subscriptionKnown && subscriptionState === 'expired'"
         class="expired-alert"
         type="warning"
         :closable="false"
@@ -53,7 +53,7 @@
         </template>
       </el-alert>
 
-      <div class="sub-hero">
+      <div v-if="subscriptionKnown" class="sub-hero">
         <div class="sub-hero__main">
           <div class="sub-hero__title-row">
             <span class="ui-pill" :class="subStatePillClass">{{ subscriptionStateLabel }}</span>
@@ -680,6 +680,7 @@ const summary = ref<CreditSummaryVO>({
 });
 const walletBalance = ref<number | null>(null);
 const subscriptionExpired = ref(false);
+const subscriptionKnown = ref(false);
 /** 自动扣余额开关状态（/plans 下发，决定套餐用完是否继续扣钱包） */
 const fallbackEnabled = ref(false);
 
@@ -834,8 +835,12 @@ const loadPlans = async () => {
     if (d.summary) summary.value = d.summary;
     walletBalance.value = d.walletBalance == null ? null : Number(d.walletBalance);
     subscriptionExpired.value = d.subscriptionExpired === true;
-    fallbackEnabled.value = !!d.walletFallbackEnabled;
+    fallbackEnabled.value = d.walletFallbackEnabled === true;
+    // 接口尚未返回订阅状态时，不能把初始值当作「从未订阅」。
+    subscriptionKnown.value =
+      typeof d.summary?.subscribed === 'boolean' && (d.summary.subscribed || typeof d.subscriptionExpired === 'boolean' || !!d.summary.endTime);
   } catch {
+    subscriptionKnown.value = false;
     loadError.value = true;
   } finally {
     loading.value = false;
