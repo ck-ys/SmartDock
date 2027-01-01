@@ -369,6 +369,13 @@ public class AssistantEventEnricher implements AguiEventEnricher {
                 java.util.Map<String, Object> value = new LinkedHashMap<>();
                 value.put("yuan", cost == null ? java.math.BigDecimal.ZERO : cost.yuan());
                 value.put("tokens", cost == null ? 0L : cost.tokens());
+                value.put("estimated", cost != null && cost.estimated());
+                if (cost != null && cost.inputTokens() != null) {
+                    value.put("inputTokens", cost.inputTokens());
+                }
+                if (cost != null && cost.outputTokens() != null) {
+                    value.put("outputTokens", cost.outputTokens());
+                }
                 long credits = layer == null ? 0 : layer.credits();
                 java.math.BigDecimal wallet = layer == null ? null : layer.walletYuan();
                 value.put("credits", credits);

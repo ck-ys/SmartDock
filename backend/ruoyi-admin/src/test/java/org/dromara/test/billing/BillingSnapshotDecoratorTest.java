@@ -1,11 +1,17 @@
 package org.dromara.test.billing;
 
+import com.smartdock.assistant.engine.core.AssistantRunContext;
 import com.smartdock.assistant.infrastructure.BillingModelDecorator;
 import com.smartdock.assistant.service.AssistantCostLedger;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.TenantWalletService;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.model.Model;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.utils.SpringUtils;
@@ -16,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -111,6 +119,35 @@ class BillingSnapshotDecoratorTest {
     private BillingModelDecorator decorator() {
         return new BillingModelDecorator(delegate, config(), USER, billingService, walletService,
             priceService, costLedger);
+    }
+
+    @Test
+    void 无用量回传_按字符估算并标记估算_不更新上下文占用() {
+        streamReply("estimate", null);
+
+        verify(costLedger).accumulate("estimate", 4L, 256L, 260L, new BigDecimal("0.02"), true);
+        verify(costLedger, never()).recordLastUsage(anyString(), anyLong());
+    }
+
+    @Test
+    void 有用量回传_传入真实拆分且不重复计入缓存() {
+        streamReply("actual", new ChatUsage(120, 15, 80, 0.0));
+
+        verify(costLedger).accumulate("actual", 120L, 15L, 135L, new BigDecimal("0.02"), false);
+        verify(costLedger).recordLastUsage("actual", 135L);
+    }
+
+    private void streamReply(String runId, ChatUsage usage) {
+        Msg prompt = Msg.builderForRole(MsgRole.USER).textContent("请写周报").build();
+        ChatResponse response = new ChatResponse("reply", List.of(TextBlock.builder().text("收到").build()),
+            usage, Map.of(), "stop");
+        when(delegate.stream(any(), any(), any())).thenReturn(Flux.just(response));
+        AssistantRunContext.refresh(runId, "thread");
+        try {
+            decorator().stream(List.of(prompt), List.of(), null).blockLast();
+        } finally {
+            AssistantRunContext.clear();
+        }
     }
 
     @Test
