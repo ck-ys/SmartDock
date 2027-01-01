@@ -18,9 +18,10 @@ import java.util.List;
  *
  * <p>事务提交后触发（{@code @TransactionalEventListener(AFTER_COMMIT)}；无事务调用时
  * {@code fallbackExecution} 立即执行）：模型保存事务提交成功后才读库/追加，不在写事务里跑
- * 带 catch 的读链路（避免 SQL 异常把 PG 外层事务打进 aborted 后静默回滚），也避免
- * {@code REQUIRES_NEW} 嵌套占双连接。追加本身在独立事务里执行（见 appendToExplicitScope），
- * 失败只留痕，不回滚已提交的模型保存。</p>
+ * 带 catch 的读链路（避免 SQL 异常把 PG 外层事务打进 aborted 后静默回滚）。
+ * 注意：AFTER_COMMIT 回调可能早于外层事务连接资源清理，追加本身开独立事务
+ * （{@code REQUIRES_NEW}，见 appendToExplicitScope），极端并发下仍会短暂同时借用两条连接；
+ * 追加失败只留痕，不回滚已提交的模型保存，下次模型保存/人工勾选可补回。</p>
  *
  * <p>追加前先确认该模型当前「真可选」（价格闸 selectable，走 listAssistantSelectableWithPrice）——
  * 缺价/停用模型不塞进白名单（否则下次保存会被校验拒）；空范围=全部模型，由
