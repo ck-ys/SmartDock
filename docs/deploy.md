@@ -40,7 +40,7 @@ docker compose up -d --build
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
-| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行挂进 initdb 的基线：00 扩展 + 01..04（基线原文）+ 06/07 + 08（全部增量迁移合并）。**05 演示数据默认不执行**（要演示时手工 `psql -f`，见 `deploy/README.md`）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
+| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行挂进 initdb 的基线：00 扩展 + 01..04（基线原文）+ 06/07 + 08（全部增量迁移合并）+ 09（仅写 PGDATA 完成标志，确认 08 执行完成）。**05 演示数据默认不执行**（要演示时手工 `psql -f`，见 `deploy/README.md`）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
 | redis | redis:7-alpine | 会话/幂等/限流，AOF 开启（AOF：Redis 的追加式持久化文件，重启不丢已写入数据）|
 | minio | pgsty/minio（钉 digest）| 附件对象存储；9000 API / 9001 管理台仅绑 127.0.0.1；浏览器附件走 nginx `/oss/` 只读代理（不裸露 9000）|
 | backend | 自建（JDK21）| 8080；数据源/Redis/加密钥匙/JWT 全走环境变量注入 |
@@ -234,6 +234,8 @@ docker compose up -d
 默认关闭（`assistant.conversion.enabled=false`），
 关着时助手没有 `convert_document` 这件工具，管理页显示「未启用」，**不会自动装 Docker、不会自动拉镜像**。
 
+**已启用文档转换的旧环境**，先从新包同步 `deploy/converter/`，在 `deploy/` 下运行 `docker compose --profile conversion up -d --no-deps --build --scale converter=2 converter`（按原有工人数调整）。确认工人运行 `smartdock-converter/1.1` 后再更新后端。新版工人兼容旧后端。旧工人可以交回已领取的任务，但缺少本次认领编号，无法从新后端领取新任务。升级脚本只更新应用和 SQL，不替换工人。
+
 打开步骤：
 
 1. 生成工人令牌（只放环境变量，别写进源码）：
@@ -367,11 +369,12 @@ Windows 上的 JVM 用系统自带的 Unicode 接口读写文件名，`LANG` / `
 正式交付包自带脚本（在 `deploy/` 下，服务器目录 `/opt/smartdock`）：
 
 ```bash
-bash scripts/upgrade.sh deploy/update/smartdock-<tag>.tar.gz
-bash scripts/upgrade.sh --rollback <时间标签|latest>
+bash scripts/upgrade.sh 'update/smartdock-<tag>.tar.gz'
+# 仅需回滚时单独执行。回滚会删库重建，丢失备份后的新增数据。
+# bash scripts/upgrade.sh --rollback '<时间标签>'
 ```
 
-`upgrade.sh` 会校验 `manifest.json` / `MANIFEST.md5`，备份数据库与旧 jar/dist/迁移目录到 `update/bak/<时间>/`，按 `state/applied-migrations.txt` 计算新增迁移并在单事务中执行，再换 jar/dist、重建启动并运行 `verify.sh`；失败保留快照并打印回滚命令。详见 `deploy/README.md`。
+旧服务器先按[部署包说明](../deploy/README.md#升级与回滚)同步升级脚本及辅助文件，确认有 `python3`（3.8+）和 `flock`。脚本核对本机版本和同版执行凭据（`state/migration-receipt.json`），校验新包，备份到 `update/bak/<时间>/`，单事务执行新增 SQL，再换应用、重建并验收。回滚会一并恢复根目录与 `state/` 的两份版本记录、迁移清单和执行凭据。缺清单时仅接受匹配版本的执行凭据，不能按现有 SQL 目录补录；旧版只有按目录生成的清单、没有独立执行凭据时会在写入前停止，需按[旧版清单缺失时](../deploy/README.md#旧版清单缺失时)核实补齐。
 
 手工步骤（无脚本时）：
 
@@ -380,7 +383,7 @@ bash scripts/upgrade.sh --rollback <时间标签|latest>
 - 数据库：本基线之后的结构变更一律新增 `NNN_*.sql` 增量脚本，按序执行；
 - 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到企业后台「平台运营 → 业务模块」与头像菜单 → 部署形态 复核一次；
 - 演示数据：`05_demo_data.optional.sql` 默认不自动加载，新库老库同口径；要演示时手工 `psql -f`（命令见 `deploy/README.md`）；
-- 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退；`scripts/upgrade.sh --rollback` 会恢复旧 jar/dist 并对库做 `restore-db.sh --yes --recreate`。
+- 手工回滚时要同时还原对应版本的应用、数据库、两份版本记录、迁移清单和执行凭据（`state/migration-receipt.json`）。`docker compose down` 只停栈，保留数据卷也不会撤销 SQL。仅恢复数据库后，须重新核实迁移状态再使用升级脚本。
 
 **前端静态文件改用「绑定挂载」时的两个坑**（绑定挂载：把宿主机的 `dist/` 目录直接挂进 nginx 容器，容器读的就是宿主那份文件。一键起栈不是这种方式，以上一条为准）：
 

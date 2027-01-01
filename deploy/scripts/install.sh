@@ -46,9 +46,28 @@ require_docker
 require_cmd openssl
 require_cmd curl
 cd "$DEPLOY_DIR"
+INITDB_FLAG="/var/lib/postgresql/data/smartdock-initdb-complete"
 
 [ -f "$ROOT_DIR/backend/ruoyi-admin/target/ruoyi-admin.jar" ] || die "缺少 $ROOT_DIR/backend/ruoyi-admin/target/ruoyi-admin.jar，请先按交付包解压"
 [ -f "$ROOT_DIR/frontend/dist/index.html" ] || die "缺少 $ROOT_DIR/frontend/dist/index.html，请先按交付包解压"
+
+# 只有空数据目录首启才会执行 initdb。重跑安装脚本不能按现存 SQL 文件补写历史。
+lock_release
+[ ! -e state/upgrade-pending ] || die "上次升级或回滚没有完成，请先核查并回滚"
+STAGE=''
+trap 'if [[ "$STAGE" == .migration-* ]]; then rm -rf -- "$STAGE"; fi' EXIT
+PG_ENTRY=''
+if [ -d data/postgres ]; then
+  PG_ENTRY="$(find data/postgres -mindepth 1 -maxdepth 1 -print -quit)"
+fi
+if [ -n "$PG_ENTRY" ]; then
+  STAGE="$(prepare_release current "$ROOT_DIR")"
+  log "已有数据库，保留原执行记录"
+elif [ -f "$ROOT_DIR/manifest.json" ]; then
+  STAGE="$(prepare_release install "$ROOT_DIR")"
+else
+  warn "缺少交付包版本记录，跳过迁移记录生成，后续升级前需手工核实"
+fi
 
 log "准备数据/日志/备份目录…"
 mkdir -p data/postgres data/redis data/minio data/assistant-workspace \
@@ -229,16 +248,27 @@ for c in smartdock-postgres smartdock-redis smartdock-minio; do
   [ "$st" = "healthy" ] || [ "$st" = "running" ] || { compose logs --tail=80 "$(echo "$c" | sed 's/^smartdock-//')" >&2 || true; die "$c 未就绪（状态：$st）"; }
 done
 
-# 等 initdb 脚本把种子表/配置全建好（健康检查可能早于 initdb 结束）
-log "等待数据库初始化（sys_oss_config 就绪）…"
+# 等 initdb 脚本把种子表/配置全建好，并且 08 迁移全部执行完（09 脚本写完成标志）
+log "等待数据库初始化（08 迁移完成标志与 sys_oss_config 就绪）…"
 READY=0
 for _ in $(seq 1 120); do
-  if [ "$(docker exec smartdock-postgres psql -U postgres -d smartdock -tAc "select count(*) from sys_oss_config where config_key='minio'" 2>/dev/null | tr -d '[:space:]')" = "1" ]; then
+  if [ "$(docker exec smartdock-postgres psql -U postgres -d smartdock -tAc "select count(*) from sys_oss_config where config_key='minio'" 2>/dev/null | tr -d '[:space:]')" = "1" ] &&
+     { [ -n "$PG_ENTRY" ] || docker exec smartdock-postgres test -f "$INITDB_FLAG" >/dev/null 2>&1; }; then
     READY=1; break
   fi
   sleep 2
 done
-[ "$READY" = "1" ] || { compose logs --tail=120 postgres >&2 || true; die "PostgreSQL 初始化超时（未找到 sys_oss_config.minio 种子行）"; }
+if [ "$READY" != "1" ]; then
+  compose logs --tail=120 postgres >&2 || true
+  if [ -n "$PG_ENTRY" ]; then
+    die "PostgreSQL 初始化超时（未找到 sys_oss_config.minio 种子行）"
+  fi
+  die "PostgreSQL 初始化超时（08 迁移未确认完成：缺少 $INITDB_FLAG，或未找到 sys_oss_config.minio 种子行）"
+fi
+
+if [ -n "$STAGE" ] && [ -z "$PG_ENTRY" ]; then
+  publish_release "$STAGE/next" install
+fi
 
 log "创建 MinIO 桶 smartdock 并设置匿名只读下载策略…"
 docker exec -i smartdock-minio sh -eu -c '
@@ -280,16 +310,6 @@ if [ "$SANDBOX" = "1" ]; then
   compose --profile tools up -d opensandbox
   st="$(wait_healthy smartdock-opensandbox 180 || true)"
   [ "$st" = "healthy" ] || { docker logs --tail=120 smartdock-opensandbox >&2 || true; die "opensandbox 未就绪（状态：$st）"; }
-fi
-
-# 记录当前 migrations 清单供后续 upgrade.sh 计算新增 SQL
-if [ -d "$ROOT_DIR/backend/script/sql/migration" ]; then
-  find "$ROOT_DIR/backend/script/sql/migration" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | LC_ALL=C sort > state/applied-migrations.txt
-else
-  : > state/applied-migrations.txt
-fi
-if [ -f "$ROOT_DIR/manifest.json" ]; then
-  cp -f "$ROOT_DIR/manifest.json" state/installed-manifest.json
 fi
 
 # 定时任务与日志滚动（root 下安装，写 /etc；不自动改防火墙）

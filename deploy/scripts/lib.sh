@@ -43,6 +43,40 @@ set_env_value() {
   chmod 600 "$file" 2>/dev/null || true
 }
 
+# 首装、升级和回滚共用只读目录锁。预检失败时不创建锁文件或 state/。
+lock_release() {
+  require_cmd flock
+  require_cmd python3
+  exec 8<"$DEPLOY_DIR"
+  flock -n 8 || die "已有安装、升级或回滚任务在运行"
+
+  # 回滚允许目标文件丢失，但必须能整份换回，不能等还原数据库后才发现目录占位。
+  local target
+  for target in "$ROOT_DIR"/{manifest.json,migrations.txt,MANIFEST.md5} \
+      state/{installed-manifest.json,applied-migrations.txt,migration-receipt.json,upgrade-pending}; do
+    if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+      die "版本或迁移记录的目标路径异常：$target"
+    fi
+  done
+}
+
+prepare_release() {
+  python3 -I -X utf8 "$SCRIPT_DIR/migration_state.py" "$@"
+}
+
+# 数据库操作成功后才发布暂存记录。每个文件都整份替换，中断时保留 upgrade-pending。
+publish_release() {
+  local dir="$1" file
+  if [ "${2:-}" != install ]; then
+    for file in manifest.json migrations.txt MANIFEST.md5; do
+      mv -fT "$dir/$file" "$ROOT_DIR/$file"
+    done
+  fi
+  for file in installed-manifest.json applied-migrations.txt migration-receipt.json; do
+    mv -fT "$dir/$file" "state/$file"
+  done
+}
+
 # 统一带 cloud-sandbox override（文件存在时）执行 compose；工作目录固定在 deploy/
 compose() {
   local files=(-f docker-compose.yml)
