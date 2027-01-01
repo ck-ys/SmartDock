@@ -108,13 +108,13 @@ afterEach(() => {
 });
 
 describe('Q4 quota_daily 识别与错误状态', () => {
-  it('纯函数识别：quota_daily 码与 429 + 固定中文话术命中；rate 码/普通 429 不命中', () => {
+  it('纯函数识别：quota_daily 码与固定中文话术命中（rate 码带免费额度话术也按每日额度处理）；普通 429 不命中', () => {
     expect(isQuotaDailyError('quota_daily', 'anything')).toBe(true);
     expect(isQuotaDailyError('429', DAILY_MSG)).toBe(true);
     expect(isQuotaDailyError('429', DAILY_MSG_SHORT)).toBe(true);
     expect(isQuotaDailyError('', DAILY_MSG)).toBe(true);
+    expect(isQuotaDailyError('rate', DAILY_MSG)).toBe(true);
 
-    expect(isQuotaDailyError('rate', DAILY_MSG)).toBe(false);
     expect(isQuotaDailyError('429', '请求太频繁')).toBe(false);
     expect(isQuotaDailyError('429', '管理员已暂停你的 AI 助手使用，如有疑问请联系管理员')).toBe(false);
     expect(isQuotaDailyError('429', '今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复')).toBe(false);

@@ -117,9 +117,6 @@
           >
             <IconSpan name="warn" :size="15" />
             <span class="kp-status-text">{{ docExternalNotice }}</span>
-            <button type="button" class="kp-status-action kp-docs-external-retry" @click="retryDocuments">
-              重试
-            </button>
           </div>
           <p v-if="docsLoading" class="kp-doc-state">正在读取文档列表…</p>
           <div v-else-if="docsError" class="kp-doc-error" role="alert">
@@ -274,9 +271,6 @@
             >
               <IconSpan name="warn" :size="15" />
               <span class="kp-status-text">{{ docExternalNotice }}</span>
-              <button type="button" class="kp-status-action kp-docs-external-retry" @click="retryDocuments">
-                重试
-              </button>
             </div>
 
             <div
@@ -1053,20 +1047,13 @@ async function refreshDocs(): Promise<void> {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
     applyDocsResult(list);
     if (!canWrite.value) docsCounts.value = { ...docsCounts.value, [id]: docs.value.length };
+    // 外部服务恢复后顺带把左栏 503 旧错误刷掉（避免右栏已恢复、左栏仍报错同屏矛盾）
+    if (kbError.value) void loadKbs();
     schedulePoll();
   } catch {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
     // 静默刷新失败就停表，不反复打扰；下次进入或手动重试会重新拉取
     stopPoll();
-  }
-}
-
-/** 外部服务不可用提示条上的重试：只重新拉取当前知识库文档列表，不清空本地行 */
-function retryDocuments(): void {
-  if (canWrite.value) {
-    void loadDocuments(currentKbId.value);
-  } else {
-    void loadMemberData();
   }
 }
 

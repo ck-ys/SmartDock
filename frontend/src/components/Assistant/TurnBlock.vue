@@ -822,9 +822,9 @@
         <p class="ec-qd__why">这轮没等到回答：这个模型今天的免费次数已用完（明天恢复）</p>
         <p class="ec-qd__wait">为什么等没用：这不是请求太快，等 60 秒再点还是失败</p>
         <p class="ec-qd__way">
-          出路：先点
-          <button type="button" class="ec-recover ec-recover--inline" @click="emit('open-model-picker')">换一个模型</button>
-          选个别的模型，选好后再点
+          出路：先
+          <button type="button" class="ec-recover ec-recover--inline" @click="emit('open-model-picker')">换一个模型</button>，
+          选好后再点
           <button
             v-if="turn.question"
             type="button"
@@ -1253,7 +1253,7 @@ const props = withDefaults(
     canUseDefaultModel?: boolean;
     currentIsDefault?: boolean;
   }>(),
-  { autoLoadDiffs: true, threadBusy: false, subagentMode: false, canUseDefaultModel: false, currentIsDefault: false }
+  { autoLoadDiffs: true, threadBusy: false, subagentMode: false }
 );
 const userStore = useUserStore();
 const scopeTick = ref(0);
@@ -1951,7 +1951,7 @@ const emptyFail = computed(() => {
 });
 
 /* ---- 2026-11-11 拍板 Q3-2/Q4-2：「这轮为什么没回答」按码出人话 ----
- * 文案/下一步词典与 StatPanel 共用（useAssistant.ASSISTANT_ISSUE_COPY），后端只发六码；
+ * 文案/下一步词典与 StatPanel 共用（useAssistant.ASSISTANT_ISSUE_COPY），后端只发七码（含 quota_daily）；
  * 无码（拉取未到/历史旧行）回退旧通用文案——卡片文案永不空。原文仅 superadmin 展开。 */
 const AI_CONFIG_PATH = '/tenant/ai-config';
 const issueInfo = computed(() => (props.turn.issueCode ? ASSISTANT_ISSUE_COPY[props.turn.issueCode] : undefined));
@@ -2598,6 +2598,9 @@ function stepDur(s: { durMs?: number }): string {
 
 const statText = computed(() => {
   const t = props.turn;
+  if (t.knowledgeStatus === 'BLOCKED') {
+    return '已停止 · 知识库不可用';
+  }
   if (awaitingAsk.value) {
     return '等你回答';
   }

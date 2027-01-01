@@ -1011,6 +1011,7 @@ import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
 import { composeSendTextWithQuotes, removeFileQuoteAt, splitLeadingFileQuotes, upsertFileQuote, type FileQuoteRef } from './fileQuote';
 import {
+  adoptLegacyModelPin,
   defaultOutsideScopeName,
   effortIndexFromPointer,
   filterPickerModels,
@@ -4135,7 +4136,7 @@ const effortHintLeft = computed(() => {
   const ratio = effortHover.value < 0 ? 0 : effortHover.value / n;
   return `calc(14px + (100% - 28px) * ${ratio})`;
 });
-/** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
+/** Q5-1：手选模型 pin——localStorage 按 租户+账号+范围 分键（无 threadId），新任务与刷新都沿用 */
 const modelPin = ref<string | null>(null);
 const defaultConfigId = computed(() => {
   const id = modelChoice.value?.assistantDefaultConfigId;
@@ -4175,11 +4176,22 @@ const defaultProviderLabel = computed(() => {
   const hit = modelOptions.value.find((o) => String(o.configId) === id);
   return hit ? String(hit.providerName || hit.provider || '') : '';
 });
+const defaultInViewProvider = computed(() => {
+  const id = defaultConfigId.value;
+  if (!id || !viewProvider.value) {
+    return false;
+  }
+  return modelOptions.value.some(
+    (o) => String(o.configId) === id && String(o.provider ?? '') === viewProvider.value
+  );
+});
 const pickerHintText = computed(() =>
   modelPickerHint({
     mode: pickerHintMode.value,
     hasPin: !!modelPin.value && modelPin.value !== defaultConfigId.value,
-    defaultProviderLabel: defaultProviderLabel.value
+    defaultProviderLabel: defaultProviderLabel.value,
+    defaultInView: defaultInViewProvider.value,
+    viewProviderLabel: viewProviderLabel.value
   })
 );
 function rowTagOf(o: { configId: string | number }): ReturnType<typeof modelRowTag> {
@@ -4200,7 +4212,18 @@ function modelPinKey(): string {
 }
 function readPin() {
   try {
-    modelPin.value = localStorage.getItem(modelPinKey());
+    let raw = localStorage.getItem(modelPinKey());
+    if (!raw) {
+      const legacy = adoptLegacyModelPin(modelPinKey(), localStorage);
+      if (legacy) {
+        raw = legacy.pin;
+        localStorage.setItem(modelPinKey(), legacy.pin);
+        for (const key of legacy.legacyKeys) {
+          localStorage.removeItem(key);
+        }
+      }
+    }
+    modelPin.value = raw;
   } catch {
     modelPin.value = null;
   }
@@ -4245,7 +4268,7 @@ function pickModel(cid: string | null) {
     /* 忽略 */
   }
   const hit = nextPin ? modelOptions.value.find((o) => String(o.configId) === nextPin) : null;
-  pushToast(hit ? `本会话已切换：${hit.modelName}` : '本会话已恢复跟随默认模型', 'ok');
+  pushToast(hit ? `已切换：${hit.modelName}，新任务将沿用` : '已恢复跟随默认模型', 'ok');
   comboPopOpen.value = false;
   comboLockedWidth.value = null;
   providerMenuOpen.value = false;
@@ -7629,13 +7652,20 @@ html[data-palette='zcode'] .dcs-comp {
     }
   }
 }
-/* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词 */
+/* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词；
+   Q6-1：窄屏灰字行按两行约 42px（12px × 1.75 × 2）留出行高 */
 @media (max-width: 640px) {
   .brow .combowrap {
     flex-shrink: 0;
   }
   .brow .combowrap .mpill .tlabel {
     max-width: 124px;
+  }
+  .cautious-hint {
+    line-height: 1.75;
+  }
+  .cautious-hint .ch-detail {
+    line-height: 1.75;
   }
 }
 /* AU-32: 上传中 chip 呼吸闪烁 */

@@ -551,13 +551,13 @@ export function normalizeDocumentListResult(
   };
 }
 
-/** 失败原因行：有后端原因用原因；外部上传只读行引导到知识库服务管理；本地行保持重试 / 删除口径 */
+/** 失败原因行：有后端原因用原因；外部上传只读行只写解析失败（只读管理提示仅放操作列悬停 title） */
 export function failedDocReason(
   doc: Pick<KbDocumentVo, 'errorMessage' | 'externalDocId'> & { origin?: unknown }
 ): string {
   const reason = String(doc?.errorMessage ?? '').trim() || '文件可能已损坏或格式不受支持';
   if (docOrigin(doc?.origin) === 'EXTERNAL') {
-    return `解析失败：${reason}；${KB_EXTERNAL_DOC_HINT}。`;
+    return `解析失败：${reason}。`;
   }
   if (!String(doc?.externalDocId ?? '').trim()) {
     return `解析失败：${reason}；请删除后重新上传。`;

@@ -1,8 +1,9 @@
 /**
- * 模型选择器纯逻辑（2026-12-09 Q2-1，ZCode 同构）。
+ * 模型选择器纯逻辑（2026-12-09 Q2-1，ZCode 同构；Q5-1 补跨任务沿用标签与提示）。
  *
- * <p>从 Composer.vue 抽出便于单测的五件：模型过滤（Q3 拍板后只搜当前厂商，与 ZCode 同款）、
- * 强度滑杆按 x 取档、厂商首字母标、入口文案（关闭=模型·档位，打开=选择模型）、视觉徽标只认 yes。</p>
+ * <p>从 Composer.vue 抽出便于单测：模型过滤（Q3 拍板后只搜当前厂商，与 ZCode 同款）、
+ * 强度滑杆按 x 取档、厂商首字母标、入口文案（关闭=模型·档位，打开=选择模型）、视觉徽标只认 yes，
+ * 以及 Q5 行标签 / pin 计算 / 提示行文案。</p>
  *
  * @author smartdock
  */
@@ -134,11 +135,46 @@ export function healModelPin(pin: string | null, optionIds: readonly string[]): 
   return optionIds.includes(pin) ? pin : null;
 }
 
+export interface LegacyModelPinStorage {
+  readonly length: number;
+  key(index: number): string | null;
+  getItem(key: string): string | null;
+}
+
+/**
+ * 升级兼容（Q5-1 键从「每任务」收敛为「按账号」）：新键为空时，
+ * 从旧键（新键前缀 + `:<threadId>`）里收回最近一条非空 pin，并返回旧键清单供清理。
+ */
+export function adoptLegacyModelPin(
+  baseKey: string,
+  storage: LegacyModelPinStorage
+): { pin: string; legacyKeys: string[] } | null {
+  const prefix = `${baseKey}:`;
+  const legacyKeys: string[] = [];
+  let pin: string | null = null;
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (!key || !key.startsWith(prefix) || key.length === prefix.length) {
+      continue;
+    }
+    legacyKeys.push(key);
+    const value = storage.getItem(key);
+    if (value) {
+      pin = value;
+    }
+  }
+  return pin ? { pin, legacyKeys } : null;
+}
+
 export interface ModelPickerHintInput {
   /** switch = 从 Q4 卡片「换一个模型」打开；normal = 平时点开选择器 */
   mode: 'switch' | 'normal';
   hasPin: boolean;
   defaultProviderLabel?: string;
+  /** 默认模型那一行是否就在当前视图厂商里（是则用「点它就回到默认」句式） */
+  defaultInView?: boolean;
+  /** 当前视图厂商显示名（用于内嵌在提示句里） */
+  viewProviderLabel?: string;
 }
 
 /** 选择器底部说明行：Q4 切换模式只讲切换不自动重发；普通模式讲 Q5 沿用「上次使用」 */
@@ -148,6 +184,11 @@ export function modelPickerHint(input: ModelPickerHintInput): string {
   }
   if (!input.hasPin) {
     return '新任务会跟随管理员设的默认模型';
+  }
+  if (input.defaultInView) {
+    const view = String(input.viewProviderLabel || '').trim();
+    const where = view ? `你在 ${view} 里` : '当前厂商里';
+    return `这一行是管理员设的默认模型。点它就回到默认；不点的话，新任务会沿用${where}「上次使用」的那一行。`;
   }
   const provider = String(input.defaultProviderLabel || '').trim();
   if (provider) {

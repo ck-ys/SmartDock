@@ -603,9 +603,10 @@ describe('Q3 同源文档列表：origin 判定 / 计数 / 副标题 / 降级提
     });
   });
 
-  it('failedDocReason：外部只读失败文档引导到知识库服务管理，不再提示点重试/删除重传', () => {
+  it('failedDocReason：外部只读失败文档只写解析失败（只读管理提示仅放操作列 title）', () => {
     const ext = failedDocReason({ errorMessage: '格式不支持', externalDocId: 'ext-9', origin: 'EXTERNAL' });
-    expect(ext).toBe('解析失败：格式不支持；非本系统上传，请到知识库服务里管理。');
+    expect(ext).toBe('解析失败：格式不支持。');
+    expect(ext).not.toContain('非本系统上传');
     expect(ext).not.toContain('点「重试」');
     expect(ext).not.toContain('删除后重新上传');
     const localExt = failedDocReason({ errorMessage: '文件损坏', externalDocId: 'doc-9', origin: 'LOCAL' });
@@ -657,6 +658,7 @@ function callLog(over: Partial<KbCallLogVo> = {}): KbCallLogVo {
     durationMs: 120,
     status: 'OK',
     errorType: null,
+    triggerType: 'TOOL',
     createTime: '2026-12-23 14:20:00',
     ...over
   };

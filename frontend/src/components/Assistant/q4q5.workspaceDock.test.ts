@@ -27,6 +27,21 @@ describe('Q4 quota_daily 不渲染底部 dock 横幅（只出消息流卡片）'
     ).toBeNull();
   });
 
+  it('知识库阻断（BLOCKED）由红卡独立提示，底部 dock 返回 null（避免与卡片自相矛盾）', () => {
+    expect(
+      buildDockState(
+        { id: 't6', question: 'q', phase: 'error', knowledgeStatus: 'BLOCKED', errorMsg: '知识库不可用' },
+        copy
+      )
+    ).toBeNull();
+    expect(
+      buildDockState(
+        { id: 't7', question: 'q', phase: 'done', knowledgeStatus: 'BLOCKED', bufText: '', answerHtml: '', toolCalls: 0 },
+        copy
+      )
+    ).toBeNull();
+  });
+
   it('普通 429 仍走 rate dock；旧 quota/auth 空回答 dock 行为不变', () => {
     const rate = buildDockState(
       { id: 't3', question: 'q', phase: 'error', rateLimited: true, retryAfterAt: 123, errorMsg: '请求太频繁' },

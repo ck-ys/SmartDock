@@ -164,6 +164,8 @@ export interface KbCallLogVo {
   durationMs: number | null;
   status: KbCallLogStatus;
   errorType: string | null;
+  /** 触发方式：SYSTEM=系统先查，TOOL=模型自查；旧行 null（2026-12-31 Q1） */
+  triggerType: string | null;
   createTime: string | null;
 }
 
@@ -509,6 +511,7 @@ function normalizeCallLogItem(raw: unknown): KbCallLogVo | null {
     durationMs: dur === null ? null : Math.max(0, Math.round(dur)),
     status: normalizeCallLogStatus(obj.status),
     errorType: nullableStr(pickField(obj, 'errorType', 'error_type')),
+    triggerType: nullableStr(pickField(obj, 'triggerType', 'trigger_type')),
     createTime: nullableStr(pickField(obj, 'createTime', 'create_time'))
   };
 }

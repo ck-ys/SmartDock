@@ -336,7 +336,7 @@ describe('Q3 知识库文档列表同源展示接线守卫（2026-12-31 专家�
     expect(view).toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
   });
 
-  it('KnowledgePanel 接线：两套视图共用副标题 / 外部标签 / 只读操作提示 / 降级提示与重试', () => {
+  it('KnowledgePanel 接线：两套视图共用副标题 / 外部标签 / 只读操作提示 / 降级提示且不再挂未授权重试按钮', () => {
     expect(panel).toContain("from './knowledgeView'");
     for (const fn of [
       'docOrigin',
@@ -355,7 +355,12 @@ describe('Q3 知识库文档列表同源展示接线守卫（2026-12-31 专家�
     expect(tpl).toContain('row.opsTitle ?? undefined');
     expect(panel).toContain('const docOriginSubtitle = computed(() => documentOriginSubtitle(docs.value));');
     expect(panel).toContain('const docExternalNotice = computed(() =>');
-    expect(panel).toContain('@click="retryDocuments"');
+    // 降级提示条只做说明，不挂「重试」按钮（审查 B-08：未授权补按钮/追加句）
+    expect(panel).not.toContain('@click="retryDocuments"');
+    expect(panel).not.toContain('function retryDocuments');
+    expect(panel).not.toContain('kp-docs-external-retry');
+    // 左栏恢复后清掉降级态（审查 B-07：不能留着旧 503 提示）
+    expect(panel).toContain('if (kbError.value) void loadKbs();');
     expect(tpl).toContain('role="status"');
     // 外部行不得出现删除/重试按钮：模板按 origin 区分，操作函数再守一道
     expect(tpl).toContain("row.origin !== 'EXTERNAL'");

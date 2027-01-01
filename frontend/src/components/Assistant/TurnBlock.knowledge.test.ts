@@ -298,6 +298,8 @@ describe('TurnBlock：系统先查知识库（knowledge_pre_search）展示', ()
     );
     const t = text(root);
     expect(t).toContain('知识库不可用，本次未回答，请稍后重试');
+    expect(text(root.querySelector('.tstat') as HTMLElement)).toContain('已停止 · 知识库不可用');
+    expect(text(root.querySelector('.tstat') as HTMLElement)).not.toContain('没等到回答');
     expect(root.querySelector('.kb-notice.blocked')).toBeTruthy();
     expect(t).not.toContain('服务开小差了');
     expect(root.querySelector('.kb-footnote')).toBeNull();

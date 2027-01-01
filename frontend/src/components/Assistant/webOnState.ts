@@ -18,7 +18,7 @@ export interface KVLike {
   removeItem(k: string): void;
 }
 
-/** 会话分键（与 modelPin 同款 userId+threadId 维度 + tenantId:userId:scope 格） */
+/** 会话分键（webOn 仍带 threadId；Q5-1 起 modelPin 改为 tenant:userId:scope 无 threadId，两者不再同款） */
 export function webOnKey(identity: IdentityInput, threadId: string, scope?: ScopeKey): string {
   return scopedAssistantKey('webOn', resolveStoreIdentity(identity), resolveScope(scope), threadId);
 }

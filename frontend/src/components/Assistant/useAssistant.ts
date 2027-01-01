@@ -109,7 +109,7 @@ export function folderIdForRun(
 }
 
 /** 2026-11-11 拍板 Q3-2/Q4-2：原因码 → 空回答卡人话 + 下一步动作。文案只在这张表，
- *  TurnBlock（卡片）与 StatPanel（状态行）共用；后端只发六码，改文案不动后端。
+ *  TurnBlock（卡片）与 StatPanel（状态行）共用；后端只发七码（含 quota_daily），改文案不动后端。
  *  unknown 码不进表（表里查不到走旧通用文案，向前兼容后端新增码） */
 export const ASSISTANT_ISSUE_COPY: Record<
   string,
@@ -133,9 +133,7 @@ export function isQuotaDailyError(code: string | undefined, msg: string | undefi
   if (c === 'quota_daily') {
     return true;
   }
-  if (c === 'rate') {
-    return false;
-  }
+  // 中文日额度话术优先于 code 判断：上游即便给了 rate 码，文案是今天的免费次数已用完也不走限流等待
   return /今天的免费(?:额度|次数)已用完/.test(msg || '');
 }
 
@@ -377,7 +375,7 @@ export interface AssistantTurn {
   rateLimited?: boolean;
   /** 本轮 runId（排错/续看用；自动重试会换新 runId，靠 resumeRound 防重复落用户消息） */
   runId?: string;
-  /** 2026-11-11 拍板 Q3-2：「这轮为什么没回答」原因码（empty/rate/quota/timeout/auth/other）；
+  /** 2026-11-11 拍板 Q3-2：「这轮为什么没回答」原因码（empty/rate/quota/quota_daily/timeout/auth/other）；
    *  活体=空回答卡延时拉 /run/{runId}/issue，回放=按问题行 messageId 挂回。无原因的空回答不设 */
   issueCode?: string;
   /** 原因背后的服务商原文（后端已脱敏）——仅管理员可展开（TurnBlock/StatPanel 按 superadmin 判） */

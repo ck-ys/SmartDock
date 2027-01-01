@@ -148,8 +148,10 @@ describe('Q4 当天免费额度用完提示卡（TurnBlock）', () => {
     const text = (card?.textContent || '').replace(/\s+/g, ' ');
     expect(text).toContain('这轮没等到回答：这个模型今天的免费次数已用完（明天恢复）');
     expect(text).toContain('为什么等没用：这不是请求太快，等 60 秒再点还是失败');
-    expect(text).toContain('出路：先点');
-    expect(text).toContain('选个别的模型，选好后再点');
+    expect(text).toContain('出路：先');
+    expect(text).toContain('换一个模型');
+    expect(text).toContain('选好后再点');
+    expect(text).not.toContain('选个别的模型');
     expect(text).not.toContain('每天 50 次');
     expect(text).not.toContain('明天 08:00');
 

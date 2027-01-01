@@ -70,7 +70,14 @@ const prohibitedList = computed(() => (ownProhibited.value.length ? ownProhibite
 function boundaryFor(exp: CautiousExpertLike): Promise<CautiousBoundary> {
   const id = String(exp.id ?? '').trim();
   if (loadCache && loadCache.id === id) return loadCache.promise;
-  const promise = loadCautiousBoundary(exp);
+  let promise: Promise<CautiousBoundary>;
+  promise = loadCautiousBoundary(exp).then((boundary) => {
+    // 补取失败/空结果不缓存（loadCautiousBoundary 失败返回空边界）：手动点「详情 ›」时允许重试
+    if (!boundary.disclaimer && !boundary.prohibited.length && loadCache && loadCache.promise === promise) {
+      loadCache = null;
+    }
+    return boundary;
+  });
   loadCache = { id, promise };
   return promise;
 }

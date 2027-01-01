@@ -850,9 +850,12 @@ describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / �
 
     const reasonRows = Array.from(root.querySelectorAll('tr.kp-doc-reason-row')).map((r) => textOf(r as HTMLElement));
     expect(reasonRows.some((t) => t.includes('文件损坏') && t.includes('点「重试」'))).toBe(true);
-    expect(reasonRows.some((t) => t.includes('外部解析失败') && t.includes('非本系统上传，请到知识库服务里管理'))).toBe(
-      true
-    );
+    // 外部失败行只给失败原因，不追加「非本系统上传」/「点重试」等未授权引导（审查 B-08 / C 线）
+    const extReason = reasonRows.find((t) => t.includes('外部解析失败'));
+    expect(extReason).toBeTruthy();
+    expect(extReason).not.toContain('非本系统上传');
+    expect(extReason).not.toContain('点「重试」');
+    expect(extReason).not.toContain('删除后重新上传');
     expect(kbApi.retryKbDocument).not.toHaveBeenCalled();
     expect(kbApi.deleteKbDocument).not.toHaveBeenCalled();
     expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
@@ -910,12 +913,13 @@ describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / �
     const text = textOf(root);
     expect(text).toContain('外部上传');
     expect(text).toContain('解析失败');
-    expect(text).toContain('解析失败：外部服务解析失败；非本系统上传，请到知识库服务里管理。');
+    expect(text).toContain('解析失败：外部服务解析失败。');
+    expect(text).not.toContain('非本系统上传，请到知识库服务里管理');
     expect(buttonByText(root, '重试')).toBeNull();
     expect(root.querySelectorAll('button').length).toBe(0);
   });
 
-  it('externalUnavailable=true：保留本地行 + 文档区上方提示（优先 externalMessage）+ 重试恢复外部行；不弹窗不报错', async () => {
+  it('externalUnavailable=true：保留本地行 + 文档区上方提示（优先 externalMessage），提示条无按钮；不弹窗不报错', async () => {
     kbApi.listKbDocuments.mockResolvedValueOnce(
       listVo([makeDoc({ id: 61, fileName: '本地保留.pdf', uploadStatus: 'READY' })], {
         externalUnavailable: true,
@@ -927,26 +931,13 @@ describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / �
     expect(notice).not.toBeNull();
     expect(notice.getAttribute('role')).toBe('status');
     expect(notice.textContent).toContain('知识库服务连接超时');
+    expect(notice.querySelector('button')).toBeNull();
     expect(textOf(root)).not.toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
     expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
     expect(textOf(root)).toContain('本地保留.pdf');
     expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
     expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
     expect(ep.ElMessage.error).not.toHaveBeenCalled();
-
-    kbApi.listKbDocuments.mockResolvedValueOnce(
-      listVo([
-        makeDoc({ id: 61, fileName: '本地保留.pdf', uploadStatus: 'READY' }),
-        makeExternalDoc({ externalDocId: 'ext-61', fileName: '恢复外部.pdf', uploadStatus: 'READY' })
-      ])
-    );
-    (notice.querySelector('.kp-docs-external-retry') as HTMLButtonElement).click();
-    await flush();
-    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
-    expect(root.querySelector('.kp-doc-external-notice')).toBeNull();
-    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
-    expect(textOf(root)).toContain('其中 1 份经本系统上传，1 份为外部上传（只读）');
-    expect(textOf(root)).toContain('恢复外部.pdf');
   });
 
   it('externalUnavailable=true 且 externalMessage 为空：显示缺省文案', async () => {
@@ -960,7 +951,7 @@ describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / �
     expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
   });
 
-  it('成员只读：externalUnavailable=true 时保留本地行并显示提示，重试重新加载成员数据', async () => {
+  it('成员只读：externalUnavailable=true 时保留本地行并显示提示，提示条无按钮', async () => {
     let calls = 0;
     kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
       calls++;
@@ -980,14 +971,9 @@ describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / �
     const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
     expect(notice).not.toBeNull();
     expect(notice.textContent).toContain('外部服务暂时不可用');
+    expect(notice.querySelector('button')).toBeNull();
     expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
     expect(textOf(root)).toContain('本地保留.pdf');
-
-    (notice.querySelector('.kp-docs-external-retry') as HTMLButtonElement).click();
-    await flush();
-    expect(root.querySelector('.kp-doc-external-notice')).toBeNull();
-    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
-    expect(textOf(root)).toContain('成员恢复外部.pdf');
   });
 
   it('兼容旧响应（后端仍返回数组）：按全 LOCAL 渲染、无外部提示，不崩', async () => {
@@ -1085,6 +1071,15 @@ describe('KnowledgePanel：加载失败与重试', () => {
     expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
     expect(textOf(root)).toContain('本地保留.pdf');
     expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
+    expect((root.querySelector('.kp-doc-external-notice') as HTMLElement).querySelector('button')).toBeNull();
+
+    // 服务恢复：点左栏「重试」重新拉库列表，成功后再刷文档列表——左右两栏一起恢复，不留旧 503
+    (root.querySelector('button.kp-kb-retry') as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector('.kp-kb-error')).toBeNull();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('.kp-doc-external-notice')).toBeNull();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
   });
 
   it('文档列表失败：局部错误 + 重试；重试成功显示文档', async () => {

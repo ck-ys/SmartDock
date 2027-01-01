@@ -108,7 +108,7 @@ export interface AssistantAction {
   createTime: string;
 }
 
-/** 「这轮为什么没回答」问题行（2026-11-11 拍板 Q1-3）：code 六码 empty/rate/quota/timeout/auth/other；
+/** 「这轮为什么没回答」问题行（2026-11-11 拍板 Q1-3）：code 七码 empty/rate/quota/quota_daily/timeout/auth/other；
  *  detail=后端已脱敏的服务商原文（仅管理员展开）；messageId=该轮用户提问行（回放挂靠锚点） */
 export interface AssistantRunIssue {
   id: number | string;

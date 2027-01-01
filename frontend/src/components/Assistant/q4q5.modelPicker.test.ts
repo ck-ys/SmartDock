@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { scopedAssistantKey } from '@/utils/scopeContext';
 import {
+  adoptLegacyModelPin,
   healModelPin,
   modelPickerHint,
   modelRowTag,
@@ -50,6 +51,40 @@ describe('Q5 pin 写入与自愈纯逻辑', () => {
       'assistant:modelPin:t2:7:company'
     );
   });
+
+  it('旧 per-thread 键升级兼容：新键为空时收回最近非空 pin，且只认同账号同范围旧键', () => {
+    const base = 'assistant:modelPin:t1:7:personal';
+    const makeStorage = (entries: Record<string, string>) => {
+      const keys = Object.keys(entries);
+      return {
+        get length() {
+          return keys.length;
+        },
+        key: (i: number) => keys[i] ?? null,
+        getItem: (k: string) => entries[k] ?? null
+      };
+    };
+    expect(adoptLegacyModelPin(base, makeStorage({ [base]: '900' }))).toBeNull();
+    expect(adoptLegacyModelPin(base, makeStorage({ 'assistant:modelPin:t1:8:personal:th1': '500' }))).toBeNull();
+    expect(adoptLegacyModelPin(base, makeStorage({ 'assistant:modelPin:t1:7:company:th1': '500' }))).toBeNull();
+    const hit = adoptLegacyModelPin(
+      base,
+      makeStorage({
+        'assistant:modelPin:t1:7:personal:th1': '100',
+        'assistant:modelPin:t1:7:personal:th2': '200',
+        'assistant:modelPin:t1:7:personal:th3': '',
+        'assistant:modelPin:t1:8:personal:th1': '500'
+      })
+    );
+    expect(hit).toEqual({
+      pin: '200',
+      legacyKeys: [
+        'assistant:modelPin:t1:7:personal:th1',
+        'assistant:modelPin:t1:7:personal:th2',
+        'assistant:modelPin:t1:7:personal:th3'
+      ]
+    });
+  });
 });
 
 describe('Q4/Q5 模型选择器底部说明行', () => {
@@ -77,5 +112,12 @@ describe('Q4/Q5 模型选择器底部说明行', () => {
     const text = modelPickerHint({ mode: 'normal', hasPin: true, defaultProviderLabel: '' });
     expect(text).toContain('新任务会沿用「上次使用」这一行');
     expect(text).toContain('厂商里切到默认模型所在厂商');
+  });
+
+  it('默认行就在当前视图厂商里：说明点它即回默认、不点则沿用当前厂商的「上次使用」', () => {
+    const text = modelPickerHint({ mode: 'normal', hasPin: true, defaultInView: true, viewProviderLabel: 'Magpie' });
+    expect(text).toBe('这一行是管理员设的默认模型。点它就回到默认；不点的话，新任务会沿用你在 Magpie 里「上次使用」的那一行。');
+    const noName = modelPickerHint({ mode: 'normal', hasPin: true, defaultInView: true });
+    expect(noName).toBe('这一行是管理员设的默认模型。点它就回到默认；不点的话，新任务会沿用当前厂商里「上次使用」的那一行。');
   });
 });

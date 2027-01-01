@@ -588,6 +588,7 @@ const CALL_LOG_PAGE_CAMEL = {
       durationMs: 120,
       status: 'OK',
       errorType: null,
+      triggerType: 'TOOL',
       createTime: '2026-12-23 14:20:00'
     }
   ],
@@ -635,6 +636,7 @@ describe('检索日志解包（GET /call-logs）', () => {
             duration_ms: null,
             status: 'blocked',
             error_type: 'KB_BLOCKED',
+            trigger_type: 'SYSTEM',
             create_time: '2026-12-22 09:05:00'
           }
         ],
@@ -663,6 +665,7 @@ describe('检索日志解包（GET /call-logs）', () => {
       durationMs: null,
       status: 'BLOCKED',
       errorType: 'KB_BLOCKED',
+      triggerType: 'SYSTEM',
       createTime: '2026-12-22 09:05:00'
     });
     expect(page.summary).toEqual({

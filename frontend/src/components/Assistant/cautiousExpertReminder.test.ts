@@ -370,5 +370,9 @@ describe('Q6-1 源码接线守卫 · 去顶部横幅 / 输入框下灰字行 / �
     expect(NOTICE).toContain('getExpert(');
     expect(NOTICE).toContain('assistant:cautiousNoticeSeen:v1:');
     expect(REMINDER).not.toContain('不推荐具体个股或基金');
+    // 补取失败/空结果不缓存：手动点「详情 ›」可重试，不被空结果锁死
+    expect(REMINDER).toContain('loadCache.promise === promise');
+    expect(REMINDER).toContain('loadCache = null;');
+    expect(REMINDER).toContain('!boundary.disclaimer && !boundary.prohibited.length');
   });
 });

@@ -29,7 +29,10 @@ describe('Q4/Q5 前端接线守卫（同时锁住 Q1 预查与 Q6 灰字不被�
     expect(src).toContain('quotaDaily');
     expect(text).toContain('这轮没等到回答：这个模型今天的免费次数已用完（明天恢复）');
     expect(text).toContain('为什么等没用：这不是请求太快，等 60 秒再点还是失败');
-    expect(text).toContain('选个别的模型，选好后再点');
+    expect(text).toContain('出路：先');
+    expect(text).toContain('换一个模型');
+    expect(text).toContain('选好后再点');
+    expect(text).not.toContain('选个别的模型');
     expect(text).toContain('换一个模型');
     expect(text).toContain('用默认模型再问一次');
     expect(text).toContain('查看服务商原文');
@@ -55,6 +58,8 @@ describe('Q4/Q5 前端接线守卫（同时锁住 Q1 预查与 Q6 灰字不被�
     expect(src).not.toContain('modelPinKey(props.state.threadId)');
     const readPin = src.slice(src.indexOf('function readPin()'), src.indexOf('function pickModel('));
     expect(readPin).not.toContain('props.state.threadId');
+    expect(readPin).toContain('adoptLegacyModelPin(modelPinKey(), localStorage)');
+    expect(readPin).toContain('localStorage.removeItem(key)');
     expect(readPin).toContain('modelPinKey()');
     expect(readPin).toContain('healModelPin');
     const pick = src.slice(src.indexOf('function pickModel('), src.indexOf('/** 输入条弹层互斥'));
@@ -79,10 +84,13 @@ describe('Q4/Q5 前端接线守卫（同时锁住 Q1 预查与 Q6 灰字不被�
     expect(src).toContain('currentIsDefaultModel');
     expect(src).toContain('canUseDefaultModel');
 
-    // Q6 审慎灰字保留
+    // Q6 审慎灰字保留；390 两行高度 42px 依赖 640 断点的 1.75 行高
     expect(src).toContain('data-cautious-hint');
     expect(src).toContain('data-cautious-detail');
     expect(src).toContain('cautiousHintText(props.cautiousExpert)');
+    const flatSrc = flat(src);
+    expect(flatSrc).toContain('.cautious-hint { line-height: 1.75; }');
+    expect(flatSrc).toContain('.cautious-hint .ch-detail { line-height: 1.75; }');
   });
 
   it('MsgFlow：把 Q4 事件与默认模型状态透传给 TurnBlock', () => {
