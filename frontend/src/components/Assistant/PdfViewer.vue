@@ -24,14 +24,14 @@
  *
  * 用途：右栏看 PDF（也包括「PPT 转出来的 PDF」）。用 pdfjs-dist（Apache-2.0）把当前页画到
  * canvas 上；上一页 / 下一页 / 缩放都在顶上一排，下载在文件栏底栏（全站只有这一个下载入口，
- * 不在查看器里再放一个）。不显示百分比、不预加载全部页——一次只画一页，右栏宽窄都不卡。
+ * 不在查看器里再放一个）。百分比相对当前栏宽，一次只画一页。
  *
  * 实现：pdfjs 的 worker 用 Vite 的 ?worker 打成独立 worker 块（.js 文件，任何静态服务器都认）；
  * 渲染按 devicePixelRatio 放大画布、再用 CSS 缩回原尺寸——高分屏上不糊。
  */
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import * as pdfjsLib from 'pdfjs-dist';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker';
 
 // 用 workerPort 而不是 workerSrc：workerSrc 指向 .mjs 时，nginx 默认 mime 表会把 .mjs 当 octet-stream，
@@ -54,8 +54,9 @@ const page = ref(1);
 const pages = ref(0);
 const zoom = ref(1);
 const busy = ref(false);
-/** 初始缩放按「右栏有多宽」算一次；用户手动缩放后不再自动改 */
-const fitted = ref(false);
+let drawing: RenderTask | null = null;
+let observer: ResizeObserver | undefined;
+let lastWidth = 0;
 
 /** 当前打开的 PDF 文档（pdfjs 的 PDFDocumentProxy） */
 const doc = shallowRef<PDFDocumentProxy | null>(null);
@@ -72,16 +73,17 @@ function go(delta: number): void {
 
 function setZoom(next: number): void {
   zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 10) / 10));
-  fitted.value = true;
 }
 
 async function renderPage(): Promise<void> {
-  const mine = ++seq;
   const pdf = doc.value;
   const el = canvas.value;
   if (!pdf || !el) {
     return;
   }
+  const mine = ++seq;
+  drawing?.cancel();
+  drawing = null;
   busy.value = true;
   try {
     const p = await pdf.getPage(page.value);
@@ -89,10 +91,10 @@ async function renderPage(): Promise<void> {
       return;
     }
     const unscaled = p.getViewport({ scale: 1 });
-    const stageWidth = wrap.value?.clientWidth ?? 0;
-    // 第一次进来按栏宽铺满（窄栏也能看全一页）；之后按用户缩放
-    const fit = stageWidth > 32 ? (stageWidth - 16) / unscaled.width : 1;
-    const scale = fitted.value ? zoom.value : Math.min(2, Math.max(0.5, fit * zoom.value));
+    // 100% 始终是当前页适应栏宽（两侧各留 8px），缩放上下限约束的是用户倍率。
+    lastWidth = wrap.value?.clientWidth ?? 0;
+    if (lastWidth <= 16) return;
+    const scale = ((lastWidth - 16) * zoom.value) / unscaled.width;
     const viewport = p.getViewport({ scale });
     const dpr = window.devicePixelRatio || 1;
     el.width = Math.floor(viewport.width * dpr);
@@ -104,13 +106,15 @@ async function renderPage(): Promise<void> {
       return;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    await p.render({ canvasContext: ctx, viewport }).promise;
+    drawing = p.render({ canvasContext: ctx, viewport });
+    await drawing.promise;
   } catch (e) {
     if (mine === seq) {
       emit('error', '这一页没画出来，请稍后再试');
     }
   } finally {
     if (mine === seq) {
+      drawing = null;
       busy.value = false;
     }
   }
@@ -119,18 +123,16 @@ async function renderPage(): Promise<void> {
 /** 打开整份 PDF：只拿页数，第一页在 renderPage 里画 */
 async function open(data: ArrayBuffer | Uint8Array | null): Promise<void> {
   const mine = ++seq;
-  if (doc.value) {
-    try {
-      await doc.value.destroy();
-    } catch {
-      // 旧文档销毁失败不影响新文档
-    }
-    doc.value = null;
-  }
+  drawing?.cancel();
+  drawing = null;
+  busy.value = false;
+  const previous = doc.value;
+  doc.value = null;
   pages.value = 0;
   page.value = 1;
-  fitted.value = false;
-  if (!data) {
+  zoom.value = 1;
+  if (previous) await previous.destroy().catch(() => null);
+  if (!data || mine !== seq) {
     return;
   }
   try {
@@ -157,8 +159,18 @@ watch(
 );
 watch([page, zoom], () => void renderPage());
 
+onMounted(() => {
+  if (!wrap.value || typeof ResizeObserver === 'undefined') return;
+  observer = new ResizeObserver(() => {
+    if (wrap.value && wrap.value.clientWidth !== lastWidth) void renderPage();
+  });
+  observer.observe(wrap.value);
+});
+
 onBeforeUnmount(() => {
   seq++;
+  observer?.disconnect();
+  drawing?.cancel();
   if (doc.value) {
     void doc.value.destroy().catch(() => null);
     doc.value = null;
