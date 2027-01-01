@@ -1,6 +1,7 @@
 package com.smartdock.aibilling.service;
 
 import com.baomidou.lock.annotation.Lock4j;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -30,6 +31,7 @@ import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.service.IAiCreditService;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.core.constant.GlobalConstants;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -42,7 +44,6 @@ import org.dromara.system.mapper.SysOperLogMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -54,6 +55,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -75,6 +77,8 @@ import java.util.function.Supplier;
 @Slf4j
 public class PricingCenterService {
 
+    /** 指定 name 去掉 Lock4j 的类名和方法名前缀，用全局键避免 Redisson 再按租户拆锁。 */
+    public static final String WRITE_LOCK = GlobalConstants.GLOBAL_REDIS_KEY + "pricing-center-write";
     public static final String OPER_TITLE = "定价中心";
     public static final String OPER_URL_PREFIX = "/pricing-center/";
     public static final String NOTICE_TITLE = "AI 模型积分价格调整";
@@ -91,10 +95,9 @@ public class PricingCenterService {
     private final AiConfigMapper aiConfigMapper;
     private final SysOperLogMapper operLogMapper;
     private final SysNoticeMapper noticeMapper;
-    private final TransactionTemplate recomputeTx;
-    /** 写事务（配置键 + 操作日志同成同败）；重算另用每租户 REQUIRES_NEW 的 {@link #recomputeTx} */
+    /** 事务在锁内开始并提交。预约领取期间，基础键和各租户价格仍按原语义独立提交。 */
     private final TransactionTemplate writeTx;
-    /** 已写过的预约阻断/待确认留痕（pendingKey|status|raw）：调度每分钟扫一次，同一条预约不重复刷变更记录 */
+    /** 调度每分钟扫一次，同一版本的预约、同一阻断状态只记一次。 */
     private final Set<String> pendingBlockedTraced = ConcurrentHashMap.newKeySet();
 
     public PricingCenterService(PricingConfigStore store,
@@ -110,9 +113,8 @@ public class PricingCenterService {
         this.aiConfigMapper = aiConfigMapper;
         this.operLogMapper = operLogMapper;
         this.noticeMapper = noticeMapper;
-        this.recomputeTx = new TransactionTemplate(transactionManager);
-        this.recomputeTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.writeTx = new TransactionTemplate(transactionManager);
+        this.writeTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /** 在同一事务内执行写动作（配置键 / 套餐 / 操作日志）；异常回滚并向上抛 */
@@ -197,7 +199,7 @@ public class PricingCenterService {
      * 立即：写配置键 + 清同范围 pending + 逐租户重算 + 留痕 + 站内通知；
      * 预约：写 pending 键 + 留痕（不立即重算）。
      */
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = WRITE_LOCK)
     public PricingChangeSaveVo save(PricingChangeBo bo) {
         requirePlatformAdmin();
         PricingConfigStore.ValidationResult vr = store.validate(bo, true);
@@ -219,8 +221,6 @@ public class PricingCenterService {
             throw new ServiceException("无法定位变更范围对应的配置键", 400);
         }
         String pendingKey = baseKey + PricingConfigStore.PENDING_SUFFIX;
-        PricingConfigStore.Snapshot before = store.snapshot();
-        String oldValue = currentValueForLog(before, vc);
         String newValue = newValueText(vc);
         String logValue = vc.clear() ? "恢复继承" : newValue;
         PricingChangeSaveVo out = new PricingChangeSaveVo();
@@ -229,10 +229,10 @@ public class PricingCenterService {
             String pendingRaw = PricingConfigStore.SCOPE_COST.equals(vc.scope())
                 ? PricingCenterMath.formatCostPending(vc.newCost(), vc.effectiveAtIso(), vc.reason())
                 : PricingCenterMath.formatPending(newValue, vc.effectiveAtIso(), vc.reason());
-            boolean overwritten = PricingConfigStore.trimToNull(before.rawValue(pendingKey)) != null;
-            // 预约键与操作日志同事务：日志失败则预约键回滚，不留「已写入却无留痕」的预约
+            // 同事务替换预约并留痕。行锁等待结束后再读基础键，日志才是实际生效值。
             inWriteTx(() -> {
-                store.upsertConfig(pendingKey, pendingRaw, pendingConfigName(vc), "预约生效：" + vc.reason());
+                boolean overwritten = store.upsertConfig(pendingKey, pendingRaw, pendingConfigName(vc), "预约生效：" + vc.reason());
+                String oldValue = currentValueForLog(store.snapshot(), vc);
                 writeOperLogOrThrow(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(),
                     vc.effectiveAtIso(), "SCHEDULED",
                     overwritten ? "已预约生效（覆盖原预约）" : "已预约生效",
@@ -245,14 +245,14 @@ public class PricingCenterService {
         }
         // D08：先删 pending 再写基础键，杜绝旧预约在保存失败/崩溃后复活覆盖新值；
         // 删 pending 与写基础键同事务，避免「pending 已删而基础键没写成」
-        inWriteTx(() -> {
-            store.deleteConfig(pendingKey);
-            if (vc.clear()) {
-                store.deleteConfig(baseKey);
-            } else {
-                store.upsertConfig(baseKey, newValue, configName(vc), "定价中心维护（三层倍率只取一层不相乘）");
+        PricingConfigStore.Snapshot before = inWriteTx(() -> {
+            SysConfig pending = store.getConfig(pendingKey);
+            if (pending != null && !store.deletePending(pending)) {
+                throw new ServiceException("预约已变更，请刷新后重试", 409);
             }
+            return writeBase(baseKey, vc);
         });
+        String oldValue = currentValueForLog(before, vc);
         RecomputeResultVo recompute = recomputeAllTenants();
         boolean recomputeFailed = recompute.getFailed() != null && recompute.getFailed() > 0;
         if (!recomputeFailed) {
@@ -262,7 +262,7 @@ public class PricingCenterService {
         // 重算在配置事务之后，日志失败时配置已生效，文案必须如实说明（不能一边 500 一边说未生效）
         writeOperLogOrThrowAfterApplied(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(),
             null, recomputeFailed ? "PARTIAL" : "APPLIED",
-            applyResultText("立即生效", recompute, recomputeFailed),
+            applyResultText(recomputeFailed ? "配置已保存，部分租户未生效" : "立即生效", recompute, recomputeFailed),
             "/pricing-center/save", "POST", SERVICE_METHOD + ".save", currentOperName(), null);
         out.setApplied(!recomputeFailed);
         out.setScheduled(false);
@@ -270,8 +270,18 @@ public class PricingCenterService {
         return out;
     }
 
+    private PricingConfigStore.Snapshot writeBase(String key, PricingConfigStore.ValidatedChange change) {
+        PricingConfigStore.Snapshot before = store.snapshot();
+        if (change.clear()) {
+            store.deleteConfig(key);
+        } else {
+            store.upsertConfig(key, newValueText(change), configName(change), "定价中心维护（三层倍率只取一层不相乘）");
+        }
+        return before;
+    }
+
     /** 取消预约变更（删除 pending 键并留痕） */
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = WRITE_LOCK)
     public void cancelPending(PricingPendingCancelBo bo) {
         requirePlatformAdmin();
         if (bo == null) {
@@ -287,8 +297,8 @@ public class PricingCenterService {
         if (pendingKey == null) {
             throw new ServiceException("缺少厂商或模型名称", 400);
         }
-        PricingConfigStore.Snapshot snap = store.snapshot();
-        String raw = PricingConfigStore.trimToNull(snap.rawValue(pendingKey));
+        SysConfig pending = store.getConfig(pendingKey);
+        String raw = pending == null ? null : PricingConfigStore.trimToNull(pending.getConfigValue());
         if (raw == null) {
             throw new ServiceException("没有待生效的预约变更", 404);
         }
@@ -312,7 +322,9 @@ public class PricingCenterService {
         final String logPendingValue = pendingValue;
         final String logPendingReason = pendingReason;
         inWriteTx(() -> {
-            store.deleteConfig(pendingKey);
+            if (!store.deletePending(pending)) {
+                throw new ServiceException("预约已变更，请刷新后重试", 409);
+            }
             writeOperLogOrThrow(scope, provider, model, logPendingValue, null, logPendingReason, null, "CANCELED",
                 "已取消预约",
                 "/pricing-center/pending/cancel", "POST", SERVICE_METHOD + ".cancelPending", currentOperName(), null);
@@ -323,8 +335,7 @@ public class PricingCenterService {
      * 发布当前登录租户的显式积分价：confirm=false 只返回差异表；confirm=true 覆盖并留痕。
      * 只处理当前租户（不跨租户）。
      */
-    @Lock4j(keys = {"'pricing-center-write'"})
-    @Transactional(rollbackFor = Exception.class)
+    @Lock4j(name = WRITE_LOCK)
     public PricingPublishDiffVo publish(PricingPublishBo bo) {
         requirePlatformAdmin();
         boolean confirm = bo != null && Boolean.TRUE.equals(bo.getConfirm());
@@ -332,8 +343,12 @@ public class PricingCenterService {
         if (tenantId.isBlank()) {
             throw new ServiceException("无法确定当前租户", 400);
         }
-        PricingConfigStore.Snapshot snap = store.snapshot();
+        return inWriteTx(() -> publishInTransaction(tenantId, confirm));
+    }
+
+    private PricingPublishDiffVo publishInTransaction(String tenantId, boolean confirm) {
         List<AiConfig> configs = store.listTenantConfigs(tenantId);
+        PricingConfigStore.Snapshot snap = store.snapshot();
         List<TenantPriceDiffVo> diffs = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<AiConfig> toUpdate = new ArrayList<>();
@@ -344,7 +359,6 @@ public class PricingCenterService {
             if (p == null || m == null) {
                 continue;
             }
-            // 2026-12-30 深审 P1-2 + D06：按次计费与正成本显式 FREE 是租户手工选择，发布不得覆盖
             if (PricingConfigStore.isManualPricingOverride(config, snap, p, m)) {
                 continue;
             }
@@ -408,21 +422,24 @@ public class PricingCenterService {
             String p = PricingConfigStore.normalizeProvider(config.getProvider());
             String m = PricingConfigStore.trimToNull(config.getModelName());
             PricingConfigStore.NewPrice np = store.computeNewPrice(snap, p, m);
-            LambdaUpdateWrapper<AiConfig> uw = new LambdaUpdateWrapper<AiConfig>()
-                .eq(AiConfig::getTenantId, tenantId)
-                .eq(AiConfig::getConfigId, config.getConfigId());
-            applyPriceUpdate(uw, np);
-            TenantHelper.ignore(() -> aiConfigMapper.update(null, uw));
-            updated++;
+            int written = writeAutomaticPrice(tenantId, config, np);
+            if (written == 0) {
+                warnings.add(priceConflict(tenantId, config));
+            }
+            updated += written;
         }
-        out.setApplied(true);
+        boolean complete = updated == toUpdate.size();
+        out.setApplied(complete);
         out.setUpdated(updated);
+        String result = "发布当前租户显式积分价，更新 " + updated + " 行";
+        if (!complete) {
+            result += "，冲突 " + (toUpdate.size() - updated) + " 行，请刷新后重试";
+        }
         // DB-01 回修（2026-12-30 数据面审查）：publish 在事务内，日志 insert 失败若被吞会留下
         // PostgreSQL aborted 事务，COMMIT 静默回滚但接口仍报成功——这里必须让异常打断事务。
         try {
             writeOperLogStrict("PUBLISH", null, null, null, "更新 " + updated + " 个模型显式积分价",
-                "手动发布当前租户显式积分价", null, "APPLIED",
-                "发布当前租户显式积分价，更新 " + updated + " 行",
+                "手动发布当前租户显式积分价", null, complete ? "APPLIED" : "PARTIAL", result,
                 "/pricing-center/publish", "POST", SERVICE_METHOD + ".publish", currentOperName(), tenantId);
         } catch (Exception ex) {
             log.error("[PricingCenter] 发布留痕失败，整笔发布回滚 err={}", ex.getMessage(), ex);
@@ -441,7 +458,7 @@ public class PricingCenterService {
      *
      * @return 本次成功应用的条数
      */
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = WRITE_LOCK)
     public int applyPending() {
         return applyPendingResult().applied();
     }
@@ -492,63 +509,24 @@ public class PricingCenterService {
                 boForPreview.setEffectiveAt(null);
                 PricingChangePreviewVo preview = store.preview(boForPreview, currentTenantId());
                 if (Boolean.TRUE.equals(preview.getBlocked())) {
-                    log.warn("[PricingCenter] 预约到点被阻断，保留 pending 等待人工处理 key={} reasons={}",
-                        key, preview.getBlockedReasons());
-                    writePendingBlockedLog(target, payload, key, raw, "BLOCKED",
+                    writePendingBlockedLog(target, payload, row, "BLOCKED",
                         "预约到点被阻断，已保留预约等待人工处理：" + String.join("；", preview.getBlockedReasons()));
                     failed++;
                     continue;
                 }
                 if (Boolean.TRUE.equals(preview.getRequiresLowMarginConfirm())) {
-                    log.warn("[PricingCenter] 预约到点命中黄档（保底利润 0–20%），保留 pending 等待人工确认 key={}",
-                        key);
-                    writePendingBlockedLog(target, payload, key, raw, "PENDING_CONFIRM",
+                    writePendingBlockedLog(target, payload, row, "PENDING_CONFIRM",
                         "预约到点命中黄档（保底利润 0–20%），已保留预约等待人工确认");
                     failed++;
                     continue;
                 }
-                PricingConfigStore.ValidatedChange vc = vr.change();
-                String newValue = newValueText(vc);
-                String logValue = vc.clear() ? "恢复继承" : newValue;
-                PricingConfigStore.Snapshot before = store.snapshot();
-                String oldValue = currentValueForLog(before, vc);
-                // P1-7 回修：删除前确认 pending 仍是本轮读到的那份，避免误删并发新预约
-                if (!raw.equals(PricingConfigStore.trimToNull(store.getConfigValue(key)))) {
-                    log.warn("[PricingCenter] pending 已被并发修改，跳过本轮 key={}", key);
+                String notice = inWriteTx(() -> applyDue(row, baseKey, vr.change()));
+                if (notice == null) {
                     failed++;
-                    continue;
+                } else {
+                    applied++;
+                    notifyTenants(notice);
                 }
-                // 先写基础键（独立事务，幂等）；pending 留到「重算成功 + 留痕成功」后才在同一事务里删
-                inWriteTx(() -> {
-                    if (vc.clear()) {
-                        store.deleteConfig(baseKey);
-                    } else {
-                        store.upsertConfig(baseKey, newValue, configName(vc), "定价中心维护（三层倍率只取一层不相乘）");
-                    }
-                });
-                RecomputeResultVo recompute = recomputeAllTenants();
-                boolean recomputeFailed = recompute.getFailed() != null && recompute.getFailed() > 0;
-                if (recomputeFailed) {
-                    log.error("[PricingCenter] 预约套用后存在重算失败租户，pending 保留待下轮重试 key={} failed={} tenants={}",
-                        key, recompute.getFailed(), recompute.getFailedTenants());
-                    writeOperLogOrThrow(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(),
-                        payload.effectiveAt(), "PARTIAL",
-                        applyResultText("预约到点重算失败，预约保留待重试", recompute, true)
-                            + "；租户=" + recompute.getFailedTenants(),
-                        "/pricing-center/apply-pending", "SCHEDULED", SERVICE_METHOD + ".applyPending", "system", null);
-                    failed++;
-                    continue;
-                }
-                // 删 pending 与 APPLIED 留痕同事务：日志失败时 pending 回滚保留，下轮补留痕
-                inWriteTx(() -> {
-                    store.deleteConfig(key);
-                    writeOperLogOrThrow(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(),
-                        payload.effectiveAt(), "APPLIED",
-                        applyResultText("预约到点生效", recompute, false),
-                        "/pricing-center/apply-pending", "SCHEDULED", SERVICE_METHOD + ".applyPending", "system", null);
-                });
-                notifyTenants(noticeText(vc, before));
-                applied++;
             } catch (Exception ex) {
                 log.error("[PricingCenter] 应用预约失败 key={} err={}", key, ex.getMessage(), ex);
                 failed++;
@@ -557,25 +535,56 @@ public class PricingCenterService {
         return new ApplyPendingResult(applied, failed);
     }
 
+    /**
+     * 外层事务锁住本次扫描的预约直至清理与留痕提交，分布式锁意外失效时，
+     * 同范围的覆盖、取消、立即保存也必须先写这条预约，无法越过行锁抢写基础键。
+     * 基础键和各租户继续独立提交，任一步失败，未清理的预约下一轮仍能重试。
+     */
+    private String applyDue(SysConfig pending, String baseKey, PricingConfigStore.ValidatedChange change) {
+        if (!store.lockPending(pending)) {
+            log.warn("[PricingCenter] 预约已取消或被替换，跳过旧版本 key={}", pending.getConfigKey());
+            return null;
+        }
+        PricingConfigStore.Snapshot before = inWriteTx(() -> writeBase(baseKey, change));
+        RecomputeResultVo recompute = recomputeAllTenants();
+        boolean failed = recompute.getFailed() > 0;
+        String prefix = failed ? "预约到点重算失败，预约保留待重试" : "预约到点生效";
+        if (!failed && !store.deletePending(pending)) {
+            // 只允许确认“旧值确已生效且已有另一份预约”，不能把未清理的旧预约记成成功。
+            SysConfig current = store.getConfig(pending.getConfigKey());
+            String expected = change.clear() ? null : newValueText(change);
+            if (current == null || pending.getConfigId().equals(current.getConfigId())
+                || !Objects.equals(expected, store.getConfigValue(baseKey))) {
+                throw new ServiceException("预约清理冲突，请复核当前价格和预约", 409);
+            }
+            prefix += "，保留新预约";
+        }
+        writeOperLogOrThrow(change.scope(), change.provider(), change.modelName(), currentValueForLog(before, change),
+            change.clear() ? "恢复继承" : newValueText(change), change.reason(), change.effectiveAtIso(),
+            failed ? "PARTIAL" : "APPLIED", applyResultText(prefix, recompute, failed),
+            "/pricing-center/apply-pending", "SCHEDULED", SERVICE_METHOD + ".applyPending", "system", null);
+        return failed ? null : noticeText(change, before);
+    }
+
     /** 预约到点被阻断/黄档时写一条可核对的留痕（同一预约同一状态只写一次，避免每分钟调度刷屏；失败只记日志） */
     private void writePendingBlockedLog(PricingConfigStore.KeyTarget target, PendingPayload payload,
-                                        String pendingKey, String raw, String status, String result) {
-        String traceKey = pendingKey + "|" + status + "|" + raw;
+                                        SysConfig pending, String status, String result) {
+        String traceKey = pending.getConfigId() + "|" + status;
         if (pendingBlockedTraced.contains(traceKey)) {
-            log.debug("[PricingCenter] 预约阻断留痕已写过，跳过重复写入 key={} status={}", pendingKey, status);
             return;
         }
-        String scope = target == null ? null : target.scope();
-        String provider = target == null ? null : target.provider();
-        String model = target == null ? null : target.modelName();
-        try {
-            writeOperLogStrict(scope, provider, model, null, pendingKey, payload == null ? null : payload.reason(),
-                payload == null ? null : payload.effectiveAt(), status, result,
+        boolean written = inWriteTx(() -> {
+            if (!store.lockPending(pending)) {
+                return false;
+            }
+            writeOperLogOrThrow(target.scope(), target.provider(), target.modelName(), null, pending.getConfigKey(),
+                payload.reason(), payload.effectiveAt(), status, result,
                 "/pricing-center/apply-pending", "SCHEDULED", SERVICE_METHOD + ".applyPending", "system", null);
+            return true;
+        });
+        if (written) {
             pendingBlockedTraced.add(traceKey);
-        } catch (Exception ex) {
-            log.error("[PricingCenter] 预约阻断留痕写入失败 key={} status={} err={}", pendingKey, status,
-                ex.getMessage(), ex);
+            log.warn("[PricingCenter] 预约保留等待人工处理 key={} result={}", pending.getConfigKey(), result);
         }
     }
 
@@ -587,8 +596,9 @@ public class PricingCenterService {
      * 成本缺失跳过并 warning，保留原值；成本三项全 0 → FREE；正常 → TOKEN 整数积分率。
      */
     public RecomputeResultVo recomputeAllTenants() {
-        PricingConfigStore.Snapshot snap = store.snapshot();
+        // 先取待写行的版本，避免把旧成本套在并发改价后的新版本上。
         List<AiConfig> all = store.listAllConfigs();
+        PricingConfigStore.Snapshot snap = store.snapshot();
         Map<String, List<AiConfig>> byTenant = new LinkedHashMap<>();
         for (AiConfig row : all) {
             if (row == null) {
@@ -609,7 +619,7 @@ public class PricingCenterService {
             String tenantId = entry.getKey();
             List<AiConfig> rows = entry.getValue();
             try {
-                int[] counts = recomputeTx.execute(status -> recomputeTenant(tenantId, rows, snap, warnings));
+                int[] counts = inWriteTx(() -> recomputeTenant(tenantId, rows, snap, warnings));
                 if (counts != null) {
                     updated += counts[0];
                     skipped += counts[1];
@@ -653,30 +663,40 @@ public class PricingCenterService {
                 skipped++;
                 continue;
             }
-            LambdaUpdateWrapper<AiConfig> uw = new LambdaUpdateWrapper<AiConfig>()
-                .eq(AiConfig::getTenantId, tenantId)
-                .eq(AiConfig::getConfigId, row.getConfigId());
-            applyPriceUpdate(uw, np);
-            TenantHelper.ignore(() -> aiConfigMapper.update(null, uw));
-            updated++;
+            int written = writeAutomaticPrice(tenantId, row, np);
+            if (written == 0) {
+                // 本租户整笔回滚，外层仅累计已提交租户的行数，预约下轮可重试。
+                throw new ServiceException(priceConflict(tenantId, row), 409);
+            }
+            updated += written;
         }
         return new int[]{updated, skipped};
     }
 
-    private static void applyPriceUpdate(LambdaUpdateWrapper<AiConfig> uw, PricingConfigStore.NewPrice np) {
-        if (AiCreditPricing.MODE_FREE.equals(np.mode())) {
-            uw.set(AiConfig::getCreditPricingMode, AiCreditPricing.MODE_FREE)
-                .set(AiConfig::getCreditInputPerMillion, BigDecimal.ZERO)
-                .set(AiConfig::getCreditCachedInputPerMillion, BigDecimal.ZERO)
-                .set(AiConfig::getCreditOutputPerMillion, BigDecimal.ZERO)
-                .set(AiConfig::getCreditPerCall, null);
-        } else {
-            uw.set(AiConfig::getCreditPricingMode, AiCreditPricing.MODE_TOKEN)
-                .set(AiConfig::getCreditInputPerMillion, np.input())
-                .set(AiConfig::getCreditCachedInputPerMillion, np.cachedInput())
-                .set(AiConfig::getCreditOutputPerMillion, np.output())
-                .set(AiConfig::getCreditPerCall, null);
-        }
+    private int writeAutomaticPrice(String tenantId, AiConfig row, PricingConfigStore.NewPrice price) {
+        LambdaUpdateWrapper<AiConfig> write = PricingConfigStore.priceWrite(tenantId, row,
+                AiCreditPricing.MODE_FREE.equals(price.mode()))
+            .eq(AiConfig::getProvider, row.getProvider())
+            .eq(AiConfig::getModelName, row.getModelName())
+            .eq(row.getCreditPricingMode() != null, AiConfig::getCreditPricingMode, row.getCreditPricingMode())
+            .isNull(row.getCreditPricingMode() == null, AiConfig::getCreditPricingMode)
+            .eq(AiCreditPricing.isExplicitFree(row.getCreditPricingMode()), AiConfig::getCreditAutoFreeVersion,
+                row.getCreditPriceVersion())
+            .set(AiConfig::getCreditPricingMode, price.mode())
+            .set(AiConfig::getCreditInputPerMillion, price.input())
+            .set(AiConfig::getCreditCachedInputPerMillion, price.cachedInput())
+            .set(AiConfig::getCreditOutputPerMillion, price.output())
+            .set(AiConfig::getCreditPerCall, null);
+        return TenantHelper.ignore(() -> aiConfigMapper.update(null, write));
+    }
+
+    private String priceConflict(String tenantId, AiConfig row) {
+        AiConfig current = TenantHelper.ignore(() -> aiConfigMapper.selectOne(new LambdaQueryWrapper<AiConfig>()
+            .select(AiConfig::getConfigId)
+            .eq(AiConfig::getTenantId, tenantId)
+            .eq(AiConfig::getConfigId, row.getConfigId())));
+        return "模型 " + row.getProvider() + "/" + row.getModelName() + " 价格写入冲突，"
+            + (current == null ? "配置不存在" : "配置已变化") + "，请刷新后重试";
     }
 
     /* ================= 站内通知 ================= */
@@ -717,7 +737,7 @@ public class PricingCenterService {
     /* ================= 套餐包装 ================= */
 
     /** 套餐保存：先平台管理员硬闸，委托 IAiCreditService；返回后补算双利润 */
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = WRITE_LOCK)
     public PlanProfitVo savePlan(AiCreditPlanBo bo) {
         requirePlatformAdmin();
         if (bo == null) {
@@ -740,7 +760,7 @@ public class PricingCenterService {
     }
 
     /** 套餐上下架：先平台管理员硬闸；上架时校验保底利润（&lt;0 拦截，0–20% 需确认） */
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = WRITE_LOCK)
     public PlanProfitVo changePlanStatus(PricingPlanStatusBo bo) {
         requirePlatformAdmin();
         if (bo == null || bo.getId() == null) {
@@ -863,6 +883,9 @@ public class PricingCenterService {
     /** 人话摘要（COST 绝不带数值，可安全给租户价格说明复用） */
     private static String summaryOf(ChangeLogVo vo) {
         String scope = vo.getScope() == null ? "" : vo.getScope();
+        if ("PARTIAL".equals(vo.getStatus())) {
+            return display(vo.getResult());
+        }
         if ("CANCELED".equals(vo.getStatus())) {
             String target = switch (scope) {
                 case PricingConfigStore.SCOPE_DEFAULT -> "默认倍率";
@@ -939,9 +962,10 @@ public class PricingCenterService {
             writeOperLogStrict(scope, provider, modelName, oldValue, newValue, reason, effectiveAt, status,
                 result, operUrl, requestMethod, method, operatorName, targetTenantId);
         } catch (Exception ex) {
-            log.error("[PricingCenter] 立即保存后写操作日志失败（配置已生效）scope={} url={} err={}", scope, operUrl,
-                ex.getMessage(), ex);
-            throw new ServiceException("定价配置已保存并生效，但操作日志写入失败、审计留痕缺失；请勿重复提交，请核对变更记录", 500);
+            log.error("[PricingCenter] 立即保存后写操作日志失败 scope={} status={} url={} err={}", scope, status,
+                operUrl, ex.getMessage(), ex);
+            String outcome = "PARTIAL".equals(status) ? "已保存，部分租户重算失败" : "已保存并生效";
+            throw new ServiceException("定价配置" + outcome + "，但操作日志写入失败、审计留痕缺失；请勿重复提交，请核对变更记录", 500);
         }
     }
 
@@ -977,11 +1001,14 @@ public class PricingCenterService {
         log.setRealOperName(name);
         log.setOperUrl(operUrl);
         log.setOperParam(json);
-        log.setStatus(0);
+        log.setStatus("PARTIAL".equals(status) ? 1 : 0);
         log.setOperTime(new Date());
         log.setLoginTenantId(safeLoginTenantId());
         log.setTargetTenantId(targetTenantId);
-        TenantHelper.ignore(() -> operLogMapper.insert(log));
+        int written = TenantHelper.ignore(() -> operLogMapper.insert(log));
+        if (written != 1) {
+            throw new IllegalStateException("定价操作日志未写入");
+        }
     }
 
     /* ================= 内部：权限 / 上下文 / 值转换 ================= */
@@ -1121,6 +1148,9 @@ public class PricingCenterService {
             sb.append("，失败 ").append(recompute.getFailed()).append(" 个租户");
             if (tenants != null && !tenants.isEmpty()) {
                 sb.append("（").append(String.join("、", tenants)).append("）");
+            }
+            if (recompute.getWarnings().stream().anyMatch(warning -> warning.contains("价格写入冲突"))) {
+                sb.append("，存在模型价格写入冲突");
             }
         }
         return sb.toString();

@@ -58,6 +58,8 @@ CREATE TABLE public.ai_config (
     is_default character(1),
     credit_multiplier numeric(6,2) DEFAULT 1 NOT NULL,
     credit_pricing_mode character varying(16),
+    credit_price_version bigint DEFAULT 0 NOT NULL,
+    credit_auto_free_version bigint,
     credit_input_per_million numeric(25,6),
     credit_cached_input_per_million numeric(25,6),
     credit_output_per_million numeric(25,6),
@@ -66,6 +68,8 @@ CREATE TABLE public.ai_config (
     CONSTRAINT ck_ai_config_use_type CHECK (((use_type)::text = ANY (ARRAY[('CHAT'::character varying)::text, ('EMBEDDING'::character varying)::text])))
 );
 
+COMMENT ON COLUMN public.ai_config.credit_price_version IS '积分价写入版本，含同值手工保存，0 表示存量未标记';
+COMMENT ON COLUMN public.ai_config.credit_auto_free_version IS '零成本自动免费时的价格版本，仅与当前正版本一致才允许恢复收费';
 
 --
 -- Name: ai_credit_ledger; Type: TABLE; Schema: public; Owner: -

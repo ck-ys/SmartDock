@@ -1,6 +1,8 @@
 package com.smartdock.controller;
 
+import com.baomidou.lock.annotation.Lock4j;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.smartdock.aibilling.service.PricingCenterService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import jakarta.validation.constraints.NotEmpty;
@@ -191,6 +193,7 @@ public class AiConfigController extends BaseController {
     @Log(title = "SmartDock AI配置", businessType = BusinessType.INSERT, excludeParamNames = "apiKey")
     @RepeatSubmit
     @PostMapping
+    @Lock4j(name = PricingCenterService.WRITE_LOCK)
     public R<Long> add(@Validated(AddGroup.class) @RequestBody AiConfigBo bo) {
         return R.ok(aiConfigService.insertByBo(bo));
     }
@@ -207,6 +210,7 @@ public class AiConfigController extends BaseController {
     @RepeatSubmit
     // 2026-10-16 PUT/DELETE→POST（铁律#21：WAF 只放行 GET/POST）
     @PostMapping("/edit")
+    @Lock4j(name = PricingCenterService.WRITE_LOCK)
     public R<Void> edit(@Validated(EditGroup.class) @RequestBody AiConfigBo bo) {
         return toAjax(aiConfigService.updateByBo(bo));
     }

@@ -33,6 +33,7 @@ import com.smartdock.mapper.AiModelHealthMapper;
 import com.smartdock.mapper.AiProviderAccessMapper;
 import com.smartdock.mapper.AiUsageMapper;
 import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.service.PricingConfigStore;
 import com.smartdock.aibilling.support.AiConfigEnabledEvent;
 import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.aibilling.support.AiModelRateMath;
@@ -359,6 +360,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
             checkTenantProviderModelUnique(null, bo.getTenantId(), bo.getProvider(), bo.getModelName());
         });
         AiConfig entity = MapstructUtils.convert(bo, AiConfig.class);
+        entity.setCreditPriceVersion(1L);
+        entity.setCreditAutoFreeVersion(null);
         // 显式积分价即最终价：不再保留旧手工系数，切回旧口径时从 ×1 起步（v3.0 Q4-1）
         if (AiCreditPricing.hasExplicitPricing(bo.getCreditPricingMode(), bo.getCreditInputPerMillion(),
             bo.getCreditOutputPerMillion(), bo.getCreditPerCall())) {
@@ -391,6 +394,9 @@ public class AiConfigServiceImpl implements IAiConfigService {
         boolean creditFieldsProvided = bo.getCreditPricingMode() != null
             || bo.getCreditInputPerMillion() != null || bo.getCreditCachedInputPerMillion() != null
             || bo.getCreditOutputPerMillion() != null || bo.getCreditPerCall() != null;
+        // normalize 会填入默认计费模式和费率，先区分手动提交价格与仅修改启用状态等操作。
+        boolean priceProvided = creditFieldsProvided || bo.getCreditMultiplier() != null
+            || bo.getUnitPricePerCall() != null || bo.getBillingMode() != null || bo.getServiceFeeRate() != null;
         normalize(bo, false, creditFieldsProvided);
         return TenantHelper.ignore(() -> {
             AiConfig origin = aiConfigMapper.selectById(bo.getConfigId());
@@ -415,9 +421,21 @@ public class AiConfigServiceImpl implements IAiConfigService {
             patch.setIsDefault(null);
             patch.setApiKey(null);
             patch.setBaseUrl(null);
+            if (!priceProvided) {
+                // 局部编辑不能把原有的按次 0 元改成默认按量计费。
+                patch.setBillingMode(null);
+                patch.setServiceFeeRate(null);
+            }
+            boolean modelChanged = !Objects.equals(origin.getProvider(), patch.getProvider())
+                || patch.getModelName() != null && !Objects.equals(origin.getModelName(), patch.getModelName());
             boolean updated;
             try {
-                updated = aiConfigMapper.updateById(patch) > 0;
+                if (priceProvided || modelChanged) {
+                    writeManualPrice(origin, patch, creditFieldsProvided);
+                    updated = true;
+                } else {
+                    updated = aiConfigMapper.updateById(patch) > 0;
+                }
             } catch (DuplicateKeyException e) {
                 throw onConfigDuplicateKey(e);
             }
@@ -429,23 +447,6 @@ public class AiConfigServiceImpl implements IAiConfigService {
                     .set(AiConfig::getMaxTokens, null)
                     .eq(AiConfig::getConfigId, bo.getConfigId()));
             }
-            // 积分定价五列显式回写：updateById 忽略 null，切回「未填」或改模式时
-            // 必须把不用的列清空（否则旧模式下残留的数字会一直留在库里）
-            if (updated && creditFieldsProvided) {
-                LambdaUpdateWrapper<AiConfig> creditWrite = new LambdaUpdateWrapper<AiConfig>()
-                    .set(AiConfig::getCreditPricingMode, bo.getCreditPricingMode())
-                    .set(AiConfig::getCreditInputPerMillion, bo.getCreditInputPerMillion())
-                    .set(AiConfig::getCreditCachedInputPerMillion, bo.getCreditCachedInputPerMillion())
-                    .set(AiConfig::getCreditOutputPerMillion, bo.getCreditOutputPerMillion())
-                    .set(AiConfig::getCreditPerCall, bo.getCreditPerCall())
-                    .eq(AiConfig::getConfigId, bo.getConfigId());
-                // 显式积分价即最终价：旧手工系数归 1，避免切回旧口径时复活（v3.0 Q4-1）
-                if (AiCreditPricing.hasExplicitPricing(bo.getCreditPricingMode(), bo.getCreditInputPerMillion(),
-                    bo.getCreditOutputPerMillion(), bo.getCreditPerCall())) {
-                    creditWrite.set(AiConfig::getCreditMultiplier, BigDecimal.ONE);
-                }
-                aiConfigMapper.update(null, creditWrite);
-            }
             // 2026-12-31 拍板 Q1-1：本次保存后变成「启用的可用对话行」且保存前不是（原停用/原非 CHAT/原非对话格式）
             // → 通知助手模块自动追加开放范围（监听器 AFTER_COMMIT：本事务提交成功后才执行）
             if (updated && becameEnabledChat(origin, patch)) {
@@ -453,6 +454,31 @@ public class AiConfigServiceImpl implements IAiConfigService {
             }
             return updated;
         });
+    }
+
+    /** 单条 UPDATE 同时修改价格、版本和来源，避免同值免费被误认为从未手改。 */
+    private void writeManualPrice(AiConfig origin, AiConfig patch, boolean creditFieldsProvided) {
+        String mode = creditFieldsProvided ? patch.getCreditPricingMode() : origin.getCreditPricingMode();
+        LambdaUpdateWrapper<AiConfig> write = PricingConfigStore.manualPriceWrite(origin, mode);
+        if (creditFieldsProvided) {
+            if (AiCreditPricing.hasExplicitPricing(patch)) {
+                patch.setCreditMultiplier(BigDecimal.ONE);
+            }
+            // 模式切换要显式清空旧值。这五列交给 wrapper，避免实体的非空字段重复赋值。
+            write.set(AiConfig::getCreditPricingMode, patch.getCreditPricingMode())
+                .set(AiConfig::getCreditInputPerMillion, patch.getCreditInputPerMillion())
+                .set(AiConfig::getCreditCachedInputPerMillion, patch.getCreditCachedInputPerMillion())
+                .set(AiConfig::getCreditOutputPerMillion, patch.getCreditOutputPerMillion())
+                .set(AiConfig::getCreditPerCall, patch.getCreditPerCall());
+            patch.setCreditPricingMode(null);
+            patch.setCreditInputPerMillion(null);
+            patch.setCreditCachedInputPerMillion(null);
+            patch.setCreditOutputPerMillion(null);
+            patch.setCreditPerCall(null);
+        }
+        if (aiConfigMapper.update(patch, write) != 1) {
+            throw new ServiceException("模型价格已发生冲突，请刷新后重试", 409);
+        }
     }
 
     /** 配置行唯一键冲突转人话（批B 起 DuplicateKey 可能来自两个部分唯一索引，按索引名分流） */

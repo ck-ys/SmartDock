@@ -834,6 +834,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
      * 读侧 {@link #resolveManualFactor} 本来就把 1 当「没设」，所以落 1 与落 NULL 语义等价。</p>
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateModelMultiplier(String tenantId, Long configId, BigDecimal multiplier) {
         if (configId == null) {
             throw new ServiceException("模型配置 ID 不能为空", 400);
@@ -848,10 +849,11 @@ public class AiCreditServiceImpl implements IAiCreditService {
                 throw new ServiceException("模型配置不存在或不属于本租户", 404);
             }
             ensureManualMultiplierAllowed(origin);
-            aiConfigMapper.update(null,
-                new LambdaUpdateWrapper<AiConfig>()
-                    .eq(AiConfig::getConfigId, configId)
-                    .set(AiConfig::getCreditMultiplier, value));
+            int written = aiConfigMapper.update(null, PricingConfigStore.priceWrite(tenantId, origin, false)
+                .set(AiConfig::getCreditMultiplier, value));
+            if (written != 1) {
+                throw new ServiceException("模型价格已发生冲突，请刷新后重试", 409);
+            }
             return null;
         });
     }

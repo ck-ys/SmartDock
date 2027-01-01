@@ -30,6 +30,7 @@ import com.smartdock.mapper.AiCreditPlanMapper;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.service.IAiCreditService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.reflection.SystemMetaObject;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -62,6 +63,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -159,13 +161,27 @@ class PricingCenterServiceTest {
                 planSnap.add(copy);
             }
             planSnapshots.push(planSnap);
-            return new SimpleTransactionStatus();
+            return new SimpleTransactionStatus(configSnapshots.size() == 1
+                || definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         }
 
         @Override
         public void commit(TransactionStatus status) {
             committed++;
-            configSnapshots.pop();
+            Map<String, SysConfig> start = configSnapshots.pop();
+            if (status.isNewTransaction() && !configSnapshots.isEmpty()) {
+                // REQUIRES_NEW 内独立提交的配置差量不随外层预约留痕失败而回滚。
+                for (Map<String, SysConfig> outer : configSnapshots) {
+                    start.keySet().stream().filter(k -> !configTable.containsKey(k)).forEach(outer::remove);
+                    configTable.forEach((key, row) -> {
+                        SysConfig old = start.get(key);
+                        if (old == null || !Objects.equals(old.getConfigId(), row.getConfigId())
+                            || !Objects.equals(old.getConfigValue(), row.getConfigValue())) {
+                            outer.put(key, row);
+                        }
+                    });
+                }
+            }
             logSnapshots.pop();
             planSnapshots.pop();
         }
@@ -209,8 +225,7 @@ class PricingCenterServiceTest {
         when(permissionService.isPlatformAdmin(ADMIN_ID)).thenReturn(true);
 
         when(sysConfigMapper.selectList(any())).thenAnswer(inv -> new ArrayList<>(configTable.values()));
-        when(sysConfigMapper.selectOne(any())).thenAnswer(inv ->
-            configTable.get(extractKey(inv.getArgument(0))));
+        when(sysConfigMapper.selectOne(any())).thenAnswer(inv -> matchingConfig(inv.getArgument(0)));
         when(sysConfigMapper.insert(any(SysConfig.class))).thenAnswer(inv -> {
             SysConfig row = inv.getArgument(0);
             if (row.getConfigId() == null) {
@@ -226,14 +241,16 @@ class PricingCenterServiceTest {
                 if (Objects.equals(row.getConfigId(), patch.getConfigId())) {
                     row.setConfigValue(patch.getConfigValue());
                     configOps.add("update:" + row.getConfigKey());
+                    return 1;
                 }
             }
-            return 1;
+            return 0;
         });
         when(sysConfigMapper.delete(any())).thenAnswer(inv -> {
-            String key = extractKey(inv.getArgument(0));
-            configOps.add("delete:" + key);
-            return key != null && configTable.remove(key) != null ? 1 : 0;
+            Wrapper<SysConfig> query = inv.getArgument(0);
+            configOps.add("delete:" + extractKey(query));
+            SysConfig row = matchingConfig(query);
+            return row != null && configTable.remove(row.getConfigKey()) != null ? 1 : 0;
         });
 
         when(aiConfigMapper.selectList(any())).thenAnswer(inv -> {
@@ -359,6 +376,29 @@ class PricingCenterServiceTest {
             }
         }
         return false;
+    }
+
+    /** 模拟平台行的条件读、条件删。并发用例必须按实际传给 Mapper 的条件决定能否命中。 */
+    private SysConfig matchingConfig(Wrapper<SysConfig> query) {
+        SysConfig row = configTable.get(extractKey(query));
+        String where = sqlSegment(query);
+        if (row == null || !hasParam(query, row.getTenantId())
+            || where.contains("config_id") && !hasParam(query, row.getConfigId())
+            || where.contains("config_value") && !hasParam(query, row.getConfigValue())) {
+            return null;
+        }
+        return row;
+    }
+
+    /** 将真实 SET 参数回放到样例行，不能预先给它填上免费来源或版本。 */
+    private static void replayPriceWrite(AiConfig row, Wrapper<AiConfig> wrapper) {
+        var target = SystemMetaObject.forObject(row);
+        var assignments = Pattern.compile("(credit_\\w+)\\s*=\\s*#\\{ew.paramNameValuePairs\\.(\\w+)[^}]*}")
+            .matcher(sqlSet(wrapper));
+        while (assignments.find()) {
+            String property = target.findProperty(assignments.group(1), true);
+            target.setValue(property, params(wrapper).get(assignments.group(2)));
+        }
     }
 
     private void putConfig(String key, String value) {
@@ -1319,6 +1359,254 @@ class PricingCenterServiceTest {
         assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY);
         assertThat(operLogs).isEmpty();
         assertThat(txManager.rolledBack).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void 预约扫描后同值重新预约_旧版本不能再写基础键或清新行() {
+        String key = PricingConfigStore.STANDARD_KEY + PricingConfigStore.PENDING_SUFFIX;
+        String raw = PricingCenterMath.formatPending("1.7", pastIso(), "同值重约");
+        putConfig(key, raw);
+        SysConfig scanned = configTable.get(key);
+        doAnswer(inv -> {
+            var rows = new ArrayList<>(configTable.values());
+            if (configTable.get(key) == scanned) {
+                putConfig(key, raw);
+            }
+            return rows;
+        }).when(sysConfigMapper).selectList(any());
+
+        assertThat(service.applyPending()).isZero();
+        assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY).containsKey(key);
+        assertThat(configTable.get(key).getConfigId()).isNotEqualTo(scanned.getConfigId());
+        assertThat(operLogs).isEmpty();
+        assertThat(notices).isEmpty();
+    }
+
+    @Test
+    void 预览时被替换的旧预约_不再记为仍待确认() {
+        plans.add(plan(1L, "PRO", "标准版", new BigDecimal("150"), 5000, 4, 20000L, "1"));
+        String key = PricingConfigStore.STANDARD_KEY + PricingConfigStore.PENDING_SUFFIX;
+        putConfig(key, PricingCenterMath.formatPending("1.5", pastIso(), "旧预约"));
+        doAnswer(inv -> {
+            putConfig(key, PricingCenterMath.formatPending("1.9", futureIso(), "新预约"));
+            return new ArrayList<>(plans);
+        }).when(planMapper).selectList(any());
+        assertThat(service.applyPending()).isZero();
+        assertThat(store.getConfigValue(key)).startsWith("1.9|");
+        assertThat(operLogs).isEmpty();
+    }
+
+    @Test
+    void 旧预约重算中保存新预约_仅清自己领取的版本() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String key = PricingConfigStore.STANDARD_KEY + PricingConfigStore.PENDING_SUFFIX;
+        putConfig(key, PricingCenterMath.formatPending("1.7", pastIso(), "本次调整"));
+        Long oldId = configTable.get(key).getConfigId();
+        doAnswer(inv -> {
+            PricingChangeBo next = change("DEFAULT", null, null, "1.9", null, "下次调整");
+            next.setEffectiveAt(futureIso());
+            assertThat(service.save(next).getScheduled()).isTrue();
+            return 1;
+        }).when(aiConfigMapper).update(isNull(), any());
+
+        assertThat(service.applyPending()).isEqualTo(1);
+        assertThat(store.defaultMultiplier()).isEqualByComparingTo("1.7");
+        assertThat(service.overview().getPendingChanges()).singleElement()
+            .satisfies(change -> assertThat(change.getNewMultiplier()).isEqualByComparingTo("1.9"));
+        assertThat(configTable.get(key).getConfigId()).isNotEqualTo(oldId);
+        assertThat(operLogs).extracting(log -> jsonValue(log.getOperParam(), "status"))
+            .containsExactly("SCHEDULED", "APPLIED");
+    }
+
+    @Test
+    void 领取预约时锁行_到清理和留痕始终持有同一事务() {
+        String key = PricingConfigStore.STANDARD_KEY + PricingConfigStore.PENDING_SUFFIX;
+        putConfig(key, PricingCenterMath.formatPending("1.7", pastIso(), "到期"));
+        SysConfig expected = configTable.get(key);
+        List<Map<String, SysConfig>> locks = new ArrayList<>();
+        doAnswer(inv -> {
+            Wrapper<SysConfig> query = inv.getArgument(0);
+            if (key.equals(extractKey(query)) && sqlSegment(query).toUpperCase().contains("FOR UPDATE")) {
+                assertThat(sqlSegment(query)).contains("tenant_id", "config_key", "config_id", "config_value");
+                assertThat(params(query).values()).contains(PLATFORM, key, expected.getConfigId(), expected.getConfigValue());
+                locks.add(txManager.configSnapshots.getFirst());
+            }
+            return matchingConfig(query);
+        }).when(sysConfigMapper).selectOne(any());
+        doAnswer(inv -> {
+            Wrapper<SysConfig> query = inv.getArgument(0);
+            assertThat(sqlSegment(query)).contains("tenant_id", "config_key", "config_id", "config_value");
+            assertThat(params(query).values()).contains(PLATFORM, key, expected.getConfigId(), expected.getConfigValue());
+            assertThat(txManager.configSnapshots.peek()).isSameAs(locks.getFirst());
+            return configTable.remove(key) == null ? 0 : 1;
+        }).when(sysConfigMapper).delete(any());
+        doAnswer(inv -> {
+            assertThat(txManager.configSnapshots.peek()).isSameAs(locks.getFirst());
+            return 1;
+        }).when(operLogMapper).insert(any(SysOperLog.class));
+
+        assertThat(service.applyPending()).isEqualTo(1);
+        assertThat(locks).hasSize(1);
+        assertThat(txManager.configSnapshots).isEmpty();
+    }
+
+    @Test
+    void 发布事务在加锁方法返回前提交_零行写入标明冲突不记成功() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        doAnswer(inv -> 0).when(aiConfigMapper).update(isNull(), any());
+        PricingPublishBo bo = new PricingPublishBo();
+        bo.setConfirm(true);
+        PricingPublishDiffVo result = service.publish(bo);
+
+        assertThat(result.getUpdated()).isZero();
+        assertThat(result.getApplied()).isFalse();
+        assertThat(result.getWarnings()).anyMatch(w -> w.contains("冲突") && w.contains("glm-5.3"));
+        assertThat(txManager.committed).isEqualTo(1);
+        assertThat(operLogs).singleElement().satisfies(log -> {
+            assertThat(log.getTargetTenantId()).isEqualTo(TENANT_A);
+            assertThat(jsonValue(log.getOperParam(), "status")).isEqualTo("PARTIAL");
+            assertThat(jsonValue(log.getOperParam(), "result")).contains("更新 0 行", "冲突");
+        });
+    }
+
+    @Test
+    void 发布遇到并发手改_复核只查当前租户_只记实际成功行数() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        aiConfigs.add(aiConfig(2L, TENANT_A, "ZHIPU", "glm-5.2", null, null, null, null));
+        aiConfigs.add(aiConfig(3L, TENANT_B, "ZHIPU", "glm-5.3", null, null, null, null));
+        when(aiConfigMapper.update(isNull(), any())).thenReturn(1, 0);
+        doAnswer(inv -> {
+            Wrapper<AiConfig> query = inv.getArgument(0);
+            assertThat(sqlSegment(query)).contains("tenant_id", "config_id");
+            assertThat(params(query).values()).contains(TENANT_A, 2L).doesNotContain(TENANT_B);
+            return aiConfigs.get(1);
+        }).when(aiConfigMapper).selectOne(any());
+        PricingPublishBo bo = new PricingPublishBo();
+        bo.setConfirm(true);
+        PricingPublishDiffVo result = service.publish(bo);
+        assertThat(result.getApplied()).isFalse();
+        assertThat(result.getUpdated()).isEqualTo(1);
+        assertThat(result.getWarnings()).singleElement().asString().contains("glm-5.2", "冲突", "配置已变化");
+        assertThat(operLogs.getFirst().getStatus()).isEqualTo(1);
+        assertThat(jsonValue(operLogs.getFirst().getOperParam(), "result")).contains("更新 1 行", "冲突 1 行");
+    }
+
+    @Test
+    void 重算零行_冲突租户回滚且不影响其它租户_保留预约待重试() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        aiConfigs.add(aiConfig(2L, TENANT_B, "ZHIPU", "glm-5.2", null, null, null, null));
+        doAnswer(inv -> hasParam(inv.getArgument(1), TENANT_A) ? 0 : 1)
+            .when(aiConfigMapper).update(isNull(), any());
+        RecomputeResultVo result = service.recomputeAllTenants();
+        assertThat(result.getUpdated()).isEqualTo(1);
+        assertThat(result.getFailed()).isEqualTo(1);
+        assertThat(result.getSkipped()).isEqualTo(1);
+        assertThat(result.getFailedTenants()).containsExactly(TENANT_A);
+        assertThat(result.getWarnings()).anyMatch(w -> w.contains("冲突") && w.contains("glm-5.3"));
+        assertThat(txManager.rolledBack).isEqualTo(1);
+
+        String key = PricingConfigStore.STANDARD_KEY + PricingConfigStore.PENDING_SUFFIX;
+        putConfig(key, PricingCenterMath.formatPending("1.7", pastIso(), "到期"));
+        assertThat(service.applyPending()).isZero();
+        assertThat(configTable).containsKey(key);
+        assertThat(notices).isEmpty();
+        assertThat(jsonValue(operLogs.getFirst().getOperParam(), "status")).isEqualTo("PARTIAL");
+        assertThat(jsonValue(operLogs.getFirst().getOperParam(), "result")).contains("更新 1 行", "冲突", TENANT_A);
+    }
+
+    @Test
+    void 自动免费转正成本_预览重算发布都恢复按量_写入核对价格版本() {
+        AiConfig row = aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", "TOKEN", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN);
+        aiConfigs.add(row);
+        PricingChangeBo zero = change("COST", "ZHIPU", "glm-5.3", null, cost("0", "0", "0"), "成本归零");
+        assertThat(service.save(zero).getRecompute().getUpdated()).isEqualTo(1);
+        replayPriceWrite(row, updateWrappers.getFirst());
+        assertThat(row.getCreditPricingMode()).isEqualTo("FREE");
+        PricingChangeBo positive = change("COST", "ZHIPU", "glm-5.3", null, cost("2", "1", "3"), "成本恢复");
+        assertThat(service.preview(positive).getCurrentTenantPriceDiff()).singleElement().satisfies(diff -> {
+            assertThat(diff.getOldMode()).isEqualTo("FREE");
+            assertThat(diff.getNewMode()).isEqualTo("TOKEN");
+            assertThat(diff.getNewInput()).isEqualByComparingTo("333");
+            assertThat(diff.getNewCachedInput()).isEqualByComparingTo("167");
+            assertThat(diff.getNewOutput()).isEqualByComparingTo("500");
+        });
+        var stored = SystemMetaObject.forObject(row);
+        assertThat(stored.getValue("creditPriceVersion")).isEqualTo(1L);
+        assertThat(stored.getValue("creditAutoFreeVersion")).isEqualTo(1L);
+        assertThat(service.save(positive).getRecompute().getUpdated()).isEqualTo(1);
+        // 未回放本轮重算，模拟发布时仍读到上一版自动免费。
+        PricingPublishBo bo = new PricingPublishBo();
+        bo.setConfirm(true);
+        assertThat(service.publish(bo).getUpdated()).isEqualTo(1);
+        assertThat(updateWrappers).hasSize(3).allSatisfy(w -> {
+            assertThat(sqlSegment(w)).contains("tenant_id", "config_id", "credit_price_version", "provider", "model_name");
+            assertThat(sqlSet(w)).contains("credit_price_version", "credit_auto_free_version");
+        });
+        replayPriceWrite(row, updateWrappers.getLast());
+        assertThat(row.getCreditPricingMode()).isEqualTo("TOKEN");
+        assertThat(row.getCreditInputPerMillion()).isEqualByComparingTo("333");
+        assertThat(SystemMetaObject.forObject(row).getValue("creditAutoFreeVersion")).isNull();
+    }
+
+    @Test
+    void 发布自动免费后版本变更或价目不再相符_不能凭旧标记恢复收费() {
+        String key = PricingConfigStore.costKey("ZHIPU", "glm-5.3");
+        putConfig(key, "CNY|0|0|0");
+        AiConfig row = aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", "TOKEN", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN);
+        aiConfigs.add(row);
+        PricingPublishBo publish = new PricingPublishBo();
+        publish.setConfirm(true);
+        assertThat(service.publish(publish).getUpdated()).isEqualTo(1);
+        replayPriceWrite(row, updateWrappers.getFirst());
+        putConfig(key, "CNY|2|1|3");
+        assertThat(service.publish(null).getDiffs()).singleElement().satisfies(diff -> {
+            assertThat(diff.getNewMode()).isEqualTo("TOKEN");
+            assertThat(diff.getOldMode()).isEqualTo("FREE");
+        });
+        row.setCreditOutputPerMillion(BigDecimal.ONE);
+        assertThat(service.publish(publish).getDiffs()).isEmpty();
+        row.setCreditOutputPerMillion(BigDecimal.ZERO);
+        // 即使三个数字都还是零，只要价格版本前进过，来源已经失效。
+        SystemMetaObject.forObject(row).setValue("creditPriceVersion", 2L);
+        assertThat(service.publish(publish).getDiffs()).isEmpty();
+        assertThat(service.recomputeAllTenants().getSkipped()).isEqualTo(1);
+        assertThat(updateWrappers).hasSize(1);
+    }
+
+    @Test
+    void 自动免费期间手改为按量价_恢复成本时保留人工价格_不影响正常按量价重算() {
+        AiConfig edited = aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", "TOKEN",
+            new BigDecimal("900"), new BigDecimal("90"), new BigDecimal("900"));
+        edited.setCreditPriceVersion(2L);
+        edited.setCreditAutoFreeVersion(1L);
+        aiConfigs.add(edited);
+        AiConfig ordinary = aiConfig(2L, TENANT_A, "ZHIPU", "glm-5.3", "TOKEN",
+            BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN);
+        ordinary.setCreditPriceVersion(2L);
+        aiConfigs.add(ordinary);
+        putConfig(PricingConfigStore.costKey("ZHIPU", "glm-5.3"), "CNY|0|0|0");
+        PricingChangeBo positive = change("COST", "ZHIPU", "glm-5.3", null, cost("2", "1", "3"), "成本恢复");
+        assertThat(service.preview(positive).getCurrentTenantPriceDiff()).extracting(TenantPriceDiffVo::getConfigId).containsExactly(2L);
+        RecomputeResultVo result = service.save(positive).getRecompute();
+        assertThat(result.getUpdated()).isEqualTo(1);
+        assertThat(result.getSkipped()).isEqualTo(1);
+        assertThat(service.publish(null).getDiffs()).extracting(TenantPriceDiffVo::getConfigId).containsExactly(2L);
+        assertThat(updateWrappers).hasSize(1);
+    }
+
+    @Test
+    void 来源不明的免费遇零成本也不能补自动标记_以后仍免费() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", "FREE", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        aiConfigs.add(aiConfig(2L, TENANT_A, "ZHIPU", "glm-5.3", "FREE", null, null, null));
+        for (CostVo value : List.of(cost("0", "0", "0"), cost("2", "1", "3"))) {
+            PricingChangeBo bo = change("COST", "ZHIPU", "glm-5.3", null, value, "调整成本");
+            assertThat(service.preview(bo).getCurrentTenantPriceDiff()).isEmpty();
+            assertThat(service.save(bo).getRecompute().getSkipped()).isEqualTo(2);
+            PricingPublishBo publish = new PricingPublishBo();
+            publish.setConfirm(true);
+            assertThat(service.publish(publish).getDiffs()).isEmpty();
+        }
+        assertThat(updateWrappers).isEmpty();
     }
 
     /* ===== D10 / D11 边界校验 ===== */

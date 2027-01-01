@@ -93,6 +93,12 @@ public class AiConfig extends BaseEntity {
     /** 积分定价方式：TOKEN=按量（每百万 token 积分）/ PER_CALL=按次积分 / FREE=免费；空=未填，按旧人民币价换算 */
     private String creditPricingMode;
 
+    /** 积分价每次写入递增，含同值手工保存。0 表示历史价格未标记。 */
+    private Long creditPriceVersion;
+
+    /** 自动免费时的价格版本。期间手工改为按量或按次保留旧版本，自动恢复、手工免费或清空积分价时清除。 */
+    private Long creditAutoFreeVersion;
+
     /** 按量积分价：输入 每百万 token 多少积分 */
     private BigDecimal creditInputPerMillion;
 

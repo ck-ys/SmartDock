@@ -141,7 +141,30 @@ export const detectAiPrice = (data: { provider: string; modelName: string; sourc
 
 export const addAiConfig = (data: AiConfigForm) => request({ url: CONFIG_BASE, method: 'post', data });
 
-export const updateAiConfig = (data: AiConfigForm) => request({ url: `${CONFIG_BASE}/edit`, method: 'post', data });
+const priceFields = [
+  'billingMode', 'unitPricePerCall', 'serviceFeeRate', 'creditMultiplier', 'creditPricingMode',
+  'creditInputPerMillion', 'creditCachedInputPerMillion', 'creditOutputPerMillion', 'creditPerCall'
+] as const;
+
+// 接口的小数是字符串，数字框挂载就会把 '0.0100' 回填成 0.01。空值和零价仍须区分。
+const samePriceField = (original: unknown, current: unknown) => {
+  if (typeof original === 'string' && original.trim() !== '' && typeof current === 'number') {
+    return Number(original) === current;
+  }
+  return (original ?? null) === (current ?? null);
+};
+
+/** 设置操作不交回列表价格。完整编辑与打开时的值比对，只有改价才提交定价字段。 */
+export const updateAiConfig = (form: AiConfigForm, original?: 'settings' | AiConfigForm) => {
+  const settingsOnly = original === 'settings' || (original && priceFields.every((key) => samePriceField(original[key], form[key])));
+  const { configId, tenantId, provider, baseUrl, apiKey, modelName, enabled, useType, apiFormat, contextWindow,
+    maxTokens, clearMaxTokens, temperature, timeoutSeconds, balanceQueryEnabled, reasoningEffort, remark } = form;
+  const data = settingsOnly
+    ? { configId, tenantId, provider, baseUrl, apiKey, modelName, enabled, useType, apiFormat, contextWindow,
+        maxTokens, clearMaxTokens, temperature, timeoutSeconds, balanceQueryEnabled, reasoningEffort, remark }
+    : form;
+  return request({ url: `${CONFIG_BASE}/edit`, method: 'post', data });
+};
 
 export const delAiConfig = (configIds: number | string | Array<number | string>) =>
   request({ url: `${CONFIG_BASE}/${configIds}`, method: 'post' });

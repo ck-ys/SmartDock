@@ -2800,7 +2800,7 @@ const handleToggleEnabled = async (row: AiConfigVO): Promise<boolean> => {
   }
   togglingId.value = row.configId;
   try {
-    await updateAiConfig({ ...row, enabled: newEnabled, apiKey: '****' });
+    await updateAiConfig({ ...row, enabled: newEnabled, apiKey: '****' }, 'settings');
     proxy?.$modal.msgSuccess(`${action}成功`);
     await getList();
     return true;
@@ -3937,6 +3937,7 @@ const handleAdd = async () => {
   dialog.title = '新增AI模型配置';
 };
 
+let originalConfig: AiConfigForm;
 const handleUpdate = async (row?: AiConfigVO) => {
   reset();
   accessInfo.value = null;
@@ -3946,6 +3947,7 @@ const handleUpdate = async (row?: AiConfigVO) => {
   Object.assign(form.value, res.data);
   // 积分定价方式：后端 null=未填，下拉统一用 '' 表示（保存时发送 '' 让后端清空旧积分价）
   form.value.creditPricingMode = res.data?.creditPricingMode || '';
+  originalConfig = { ...form.value };
   // 修改时清空 apiKey: 留空表示沿用原密钥，探测按钮会调用已保存密钥的后端接口。
   form.value.apiKey = '';
   // 批B: 显式拉接入状态（租户/厂商与上次弹窗态相同时 watch 不触发）
@@ -4110,7 +4112,7 @@ const submitForm = () => {
       if (form.value.configId) {
         // 批C 回修（dsflash P2-2）：清空走显式信号——后端只认 clearMaxTokens=true 才落 NULL，
         // null 双关会让部分提交调用方静默清列
-        await updateAiConfig({ ...form.value, ...creditPayload, clearMaxTokens: form.value.maxTokens == null });
+        await updateAiConfig({ ...form.value, ...creditPayload, clearMaxTokens: form.value.maxTokens == null }, originalConfig);
       } else {
         await addAiConfig({ ...form.value, ...creditPayload });
       }

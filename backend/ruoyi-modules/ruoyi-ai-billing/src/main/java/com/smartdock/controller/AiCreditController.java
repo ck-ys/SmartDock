@@ -215,7 +215,7 @@ public class AiCreditController extends BaseController {
     @Log(title = "AI积分-套餐改价", businessType = BusinessType.UPDATE)
     @RepeatSubmit
     // D14：旧写接口跨节点互斥；三个旧接口改的是同一份全平台定价配置，共用一个锁键
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = PricingCenterService.WRITE_LOCK)
     @PostMapping("/plan/save")
     public R<AiCreditPlan> savePlan(@RequestBody @jakarta.validation.Valid AiCreditPlanBo bo) {
         // P2-6 回修（2026-12-30 预审）：即使角色被误授 plan-edit，也必须在服务入口前拦住非平台管理员
@@ -227,7 +227,7 @@ public class AiCreditController extends BaseController {
     @SaCheckPermission("smartdock:aicredit:plan-edit")
     @Log(title = "AI积分-套餐上下架", businessType = BusinessType.UPDATE)
     // D14：旧写接口跨节点互斥（与套餐保存共用旧写锁）
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = PricingCenterService.WRITE_LOCK)
     @PostMapping("/plan/change-status")
     public R<Void> changePlanStatus(@RequestParam Long id, @RequestParam String enabled) {
         requirePlatformAdminForPlanEdit("套餐上下架");
@@ -372,7 +372,7 @@ public class AiCreditController extends BaseController {
     @Log(title = "AI积分-模型倍率", businessType = BusinessType.UPDATE)
     @RepeatSubmit
     // D14：旧写接口跨节点互斥（与套餐保存共用旧写锁）
-    @Lock4j(keys = {"'pricing-center-write'"})
+    @Lock4j(name = PricingCenterService.WRITE_LOCK)
     @PostMapping("/model-rates/multiplier")
     public R<Void> updateModelMultiplier(@RequestParam Long configId,
             @RequestParam(required = false) java.math.BigDecimal multiplier) {
