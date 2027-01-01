@@ -78,7 +78,8 @@ public class WorkspaceDocTools {
             + "没读完按返回里的 next_offset 用 offset 接着读）；"
             + "set_column=改一列，只对 Excel：column_op 选 divide（除以 factor）/ multiply（乘以 factor）/"
             + "replace_map（按 mapping 对照表换，mapping 填 JSON 对象）/ rename_header（把表头改成 new_header）；"
-            + "column 填表头文字或列字母，sheet 填表名（不填=第一张）。只有数字格会被算，文字格和公式格自动跳过（skipped 是跳过的个数）；"
+            + "column 填表头文字或列字母，sheet 填表名（不填=第一张）。乘除只算数字格，跳过文字和公式；"
+            + "replace_map 只换匹配的普通值，保留公式，skipped 是结果匹配但跳过的公式格数，请转告用户；"
             + "表头那一行不参与计算（表头是数字也不动）；有的表没有表头、第一行就是数据（比如「总计 | 250」）——"
             + "返回里有 note 提醒时，先问用户第一行是不是表头，是数据再把 first_row_is_data 设为 true 重做；"
             + "同一句表头文字有两列以上同名时只改最左边那一列，返回里的 headerNote 会点名是哪几列——"
@@ -397,6 +398,10 @@ public class WorkspaceDocTools {
         boolean writes() {
             return action.writes;
         }
+
+        boolean replacesValues() {
+            return action == Action.SET_COLUMN && "replace_map".equals(edit.op());
+        }
     }
 
     /**
@@ -656,6 +661,12 @@ public class WorkspaceDocTools {
         }
         if (plan.action() == Action.SET_COLUMN && !rename && result.changed() == 0) {
             String column = plan.edit().column();
+            if (plan.replacesValues()) {
+                String reason = result.skipped() == 0 ? "没找到与对照表匹配的值"
+                    : "只有公式结果与对照表匹配，跳过 " + result.skipped() + " 格公式";
+                throw new Refusal("「" + column + "」这一列" + reason + "，没有另存文件，原件没动。"
+                    + (result.note() == null ? "请核对列名和对照表" : result.note() + FIRST_ROW_WAY_OUT));
+            }
             // 表头那一格是数字时（可能这张表根本没有表头）：「换一列试试」说不到点子上，换成引擎给的出路
             throw new Refusal(result.note() == null
                 ? "「" + column + "」这一列里没有能算的数字格（跳过 " + result.skipped()
@@ -829,7 +840,8 @@ public class WorkspaceDocTools {
     private static String doneMessage(Plan plan, Draft draft) {
         String out = plan.outPath();
         String original = plan.source() == null ? "" : "原件 " + plan.source() + " 没动。";
-        String skipped = draft.skipped() > 0 ? "，跳过 " + draft.skipped() + " 格文字 / 公式" : "";
+        String skipped = draft.skipped() > 0 ? "，跳过 " + draft.skipped()
+            + (plan.replacesValues() ? " 格公式" : " 格文字 / 公式") : "";
         return switch (plan.action()) {
             case SET_COLUMN -> "已另存为 " + out + "：「" + plan.edit().column() + "」一列" + plan.opText() + "，改了 "
                 + draft.changed() + ("rename_header".equals(plan.edit().op()) ? " 处" : " 格") + skipped + "。" + original;
@@ -862,7 +874,8 @@ public class WorkspaceDocTools {
         if (plan.outPath() != null) {
             out.put("path", plan.outPath());
         }
-        out.put("summary", plan.summary());
+        out.put("summary", plan.replacesValues() && skipped > 0
+            ? plan.summary() + "（将改 " + changed + " 格，跳过 " + skipped + " 格公式）" : plan.summary());
         putLines(out, "preview", preview);
         out.put("changed", changed);
         out.put("skipped", skipped);
