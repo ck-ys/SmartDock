@@ -107,6 +107,28 @@ export function cycleFindIndex(current: number, total: number, delta: number): n
   return (((cur + step) % total) + total) % total;
 }
 
+/**
+ * Q5-1 D15：查找条步进。
+ * 首次确认（applied=false）落在当前展示的首项（index 0），不先跳过首项；
+ * 已确认后按 delta 前后移动并回绕（Enter 向下 / Shift+Enter 向上）。没有匹配不进入已确认态。
+ */
+export function advanceFindIndex(current: number, total: number, delta: number, applied: boolean): { index: number; applied: boolean } {
+  if (!Number.isFinite(total) || total <= 0) {
+    return { index: 0, applied: false };
+  }
+  if (!applied) {
+    return { index: 0, applied: true };
+  }
+  const cur = Number.isFinite(current) ? Math.min(Math.max(Math.trunc(current), 0), total - 1) : 0;
+  return { index: cycleFindIndex(cur, total, delta), applied: true };
+}
+
+/** Q5-1 D12：任务列表「在已加载的任务中查找」开关。收起立即清空过滤词（恢复已加载列表），重新展开是空框 */
+export function nextTaskSearchState(open: boolean, kw: string): { open: boolean; kw: string } {
+  const next = !open;
+  return { open: next, kw: next ? kw : '' };
+}
+
 /** 计数文案：当前第几个/共几个；没有匹配显示 0/0 */
 export function findCountText(index: number, total: number): string {
   if (!Number.isFinite(total) || total <= 0) {

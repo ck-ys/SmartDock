@@ -683,6 +683,34 @@ describe('项目信息卡：不遮挡输入区（计划 F3「不遮挡任务文�
     }
   });
 
+  it('Q5-1 D16：焦点在菜单首项时按 Esc，最内层关菜单并把焦点还给「更多」按钮，不传到页面 Esc 分层', async () => {
+    folderWorkspace.folders = [F1];
+    mountTree();
+    await flush();
+    const more = document.querySelector<HTMLButtonElement>('.fpr-op[aria-label="更多项目操作"]') as HTMLButtonElement;
+    more.click();
+    await flush();
+    expect(document.querySelector('.fpr-menu')).not.toBeNull();
+    const first = document.querySelector<HTMLButtonElement>('.fpr-menu [role="menuitem"]') as HTMLButtonElement;
+    expect(document.activeElement).toBe(first);
+    let pageEsc = 0;
+    const onDoc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') pageEsc += 1;
+    };
+    document.addEventListener('keydown', onDoc);
+    try {
+      // 真实按键派发在焦点元素（菜单项）上，沿冒泡会到菜单 div 与 document
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await flush();
+    } finally {
+      document.removeEventListener('keydown', onDoc);
+    }
+    expect(document.querySelector('.fpr-menu')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    // 页面级 Esc 分层（document 冒泡）不应收到，避免顺带关别的层或停流
+    expect(pageEsc).toBe(0);
+  });
+
   it('打开「…」菜单时信息卡关掉；菜单开着时指针回到行上也不再弹卡（两层浮层不叠在一起）', async () => {
     const restore = pretendHoverDevice();
     try {

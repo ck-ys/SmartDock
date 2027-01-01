@@ -121,7 +121,9 @@ describe('项目工作区 F3/F5/F6/F7 前端：左栏项目树 + 上传编排 + 
     expect(taskRow).toContain('@keydown.esc.stop.prevent="cancelRename"');
     expect(taskRow).toContain('@keydown.enter.prevent="onEnter"');
     expect(row).toContain('role="menu"');
-    expect(row).toContain('@keydown.stop');
+    // Q5-1 D16：菜单容器改走 onMenuKeydown（内部 stopPropagation；Esc 还 preventDefault 并关菜单回焦）
+    expect(row).toContain('@keydown="onMenuKeydown"');
+    expect(row).toContain('e.stopPropagation();');
     expect(row).toContain('position: fixed;');
     expect(row).toContain('&:focus-within .fpr-ops');
     expect(taskRow).toContain('&:focus-within .ftr-ops');

@@ -2,10 +2,11 @@
  * @vitest-environment jsdom
  *
  * Q2 方案 1（MB-01 / MB-02 / MB-03）：企业后台首页成员视角
- * - 成员第一块是「从这里开始」三件事卡（问 AI 助手 / 看我的待办 / 查我的用量），按钮直接去对应真实页面
+ * - 成员第一块是「从这里开始」成员卡（问 AI 助手 / 看我的待办 / 查我的用量），按钮直接去对应真实页面
  * - 成员不渲染「开始使用」四步与「去部署形态」；不出现没权限的「用户画像 →」入口；不渲染「引擎与任务」
  * - 保留「问 AI 助手」输入框与右下「我的概览」
  * - 管理员视角仍看到「开始使用」四步（无权限步骤文案为「找管理员」，不再是「找管理员 / 联系 owner」）与「用户画像 →」
+ * - Q6-1（D23/D24）：去掉固定数字，卡片按数量排布，用量卡只介绍今日用量和本月估算成本
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
@@ -88,7 +89,7 @@ async function flush(times = 12): Promise<void> {
   }
 }
 
-function moduleCatalog() {
+function moduleCatalog(missionEnabled = true) {
   const mod = (moduleKey: string, enabled: boolean) => ({
     moduleKey,
     label: moduleKey,
@@ -102,13 +103,7 @@ function moduleCatalog() {
   });
   return {
     data: {
-      modules: [
-        mod('profile', true),
-        mod('billing', false),
-        mod('risk', false),
-        mod('mission', true),
-        mod('file_security', false)
-      ],
+      modules: [mod('profile', true), mod('billing', false), mod('risk', false), mod('mission', missionEnabled), mod('file_security', false)],
       canEdit: false,
       hasEditPermission: false,
       deploymentMode: 'org',
@@ -179,26 +174,47 @@ beforeEach(() => {
 });
 
 describe('Q2 方案 1：成员首页', () => {
-  it('第一块是「从这里开始」三件事卡，三张卡都能打开对应页面', async () => {
+  it('第一块是「从这里开始」成员卡，三张卡都能打开对应页面', async () => {
     const root = await mount(MEMBER_PERMS, ['member']);
     const text = root.textContent ?? '';
     expect(text).toContain('从这里开始');
-    expect(text).toContain('三件事，现在就能做');
+    expect(text).toContain('现在就能做');
+    expect(text).not.toContain('三件事');
     expect(text).toContain('问 AI 助手');
     expect(text).toContain('看我的待办');
     expect(text).toContain('查我的用量');
     expect(text).toContain('查资料、写草稿、整理表格，直接开口。偏好和记忆都跟着你的账号走。');
     expect(text).toContain('今天该做什么、哪件逾期了，一眼看清。');
-    expect(text).toContain('本月用了多少积分、花了多少钱，只看自己的。');
+    expect(text).toContain('查今天的用量和本月估算成本，只看自己的。');
+    expect(text).not.toContain('本月用了多少积分、花了多少钱，只看自己的。');
 
     const start = root.querySelector('.ov-member-start') as HTMLElement | null;
     expect(start).not.toBeNull();
+    expect(start!.querySelector('.ov-member-start__grid')?.className).toContain('is-3');
     buttonByText(start!, '打开工作台')!.click();
     buttonByText(start!, '去看待办')!.click();
     buttonByText(start!, '去看用量')!.click();
     expect(api.push).toHaveBeenNthCalledWith(1, '/agent');
     expect(api.push).toHaveBeenNthCalledWith(2, '/smartdock/todo');
     expect(api.push).toHaveBeenNthCalledWith(3, '/tenant/ai-usage');
+  });
+
+  it('Q6-1 D24：任务模块关闭时只渲染两张卡并按数量排布，标题不写死三件事', async () => {
+    api.getModuleCatalog.mockResolvedValue(moduleCatalog(false));
+    const root = await mount(MEMBER_PERMS, ['member']);
+    const text = root.textContent ?? '';
+    expect(text).toContain('从这里开始');
+    expect(text).toContain('现在就能做');
+    expect(text).not.toContain('三件事');
+    const start = root.querySelector('.ov-member-start') as HTMLElement | null;
+    expect(start).not.toBeNull();
+    const cards = start!.querySelectorAll('article');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].querySelector('b')?.textContent).toBe('问 AI 助手');
+    expect(cards[1].querySelector('b')?.textContent).toBe('查我的用量');
+    expect(start!.querySelector('.ov-member-start__grid')?.className).toContain('is-2');
+    expect(start!.textContent).toContain('查今天的用量和本月估算成本，只看自己的。');
+    expect(buttonByText(start!, '去看用量')).not.toBeNull();
   });
 
   it('成员不渲染「开始使用」四步、部署形态入口、用户画像入口与引擎面板；保留问 AI 助手与「我的概览」', async () => {
@@ -222,6 +238,7 @@ describe('Q2 方案 1：成员首页', () => {
     expect(text).toContain('问 AI 助手');
     expect(text).toContain('查我的用量');
     expect(text).not.toContain('看我的待办');
+    expect(root.querySelector('.ov-member-start__grid')?.className).toContain('is-2');
   });
 
   it('成员没权限的「问 AI 助手」卡片也不渲染；三张都没有时不显示空区块', async () => {

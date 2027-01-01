@@ -58,6 +58,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import static java.sql.Date.valueOf;
+
 /**
  * 分析中心：会话重建、日汇总、趋势/下钻/留存/漏斗/自定义分析与 CSV 导入。
  *
@@ -1413,20 +1415,28 @@ public class AnalyticsService {
     public Map<String, Object> activity(String source, int days) {
         requireSource(source);
         int clampedDays = Math.min(Math.max(days, 1), 90);
-        Date from = startOfDaysAgo(clampedDays);
-        Date to = startOfTomorrow();
+        int monthDays = 30;
+        LocalDate displayTo = LocalDate.now();
+        LocalDate displayFrom = displayTo.minusDays(clampedDays - 1L);
+        // 以同一天为锚点。首个展示日也要能回看完整月活窗口。
+        ZoneId zone = ZoneId.systemDefault();
+        Date from = Date.from(displayFrom.minusDays(monthDays - 1L).atStartOfDay(zone).toInstant());
+        Date to = Date.from(displayTo.plusDays(1).atStartOfDay(zone).toInstant());
         String tenantId = currentTenant();
         List<ActivityCalculator.ActiveDay> activeDays = new ArrayList<>();
         for (Map<String, Object> row : eventMapper.selectDailyActiveVisitors(tenantId, source, from, to)) {
             activeDays.add(new ActivityCalculator.ActiveDay(
                 String.valueOf(row.get("day")), String.valueOf(row.get("visitorKey"))));
         }
-        Map<String, Object> out = ActivityCalculator.compute(activeDays, 30);
+        Map<String, Object> out = ActivityCalculator.compute(activeDays, monthDays, displayFrom, displayTo);
+        // 日汇总按日期用 BETWEEN，包含结束日。事件时间则截止到次日零点之前。
         List<Map<String, Object>> trend = dailyMapper.selectTrend(tenantId, source,
-            new java.sql.Date(from.getTime()), new java.sql.Date(to.getTime()));
+            valueOf(displayFrom), valueOf(displayTo));
         out.put("newVsReturning", lastActiveMix(trend));
         out.put("source", source);
         out.put("days", clampedDays);
+        out.put("from", displayFrom.toString());
+        out.put("to", displayTo.toString());
         return out;
     }
 

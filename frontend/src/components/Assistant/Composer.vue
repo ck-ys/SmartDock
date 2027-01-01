@@ -629,7 +629,7 @@
           role="dialog"
           aria-label="模型选择器"
           @click.stop
-          @keydown.esc.stop.prevent="closeComboPop"
+          @keydown.esc.stop.prevent="escClosePop"
           @keydown.down.stop.prevent="moveModel(1)"
           @keydown.up.stop.prevent="moveModel(-1)"
         >
@@ -641,7 +641,7 @@
                 aria-haspopup="menu"
                 :aria-expanded="providerMenuOpen"
                 @click.stop="toggleProviderMenu()"
-                @mouseenter="openProviderMenuOnHover"
+                @pointerenter="openProviderMenuOnHover"
                 @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
               >
                 <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
@@ -663,7 +663,6 @@
                     placeholder="搜索模型..."
                     aria-label="搜索当前厂商的模型"
                     @keydown.down.stop.prevent="focusFirstModel"
-                    @keydown.esc.stop.prevent="closeComboPop"
                   />
                   <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
                     <IconSpan name="x" :size="10" />
@@ -4048,8 +4047,9 @@ function closeProviderMenu(restoreFocus = false) {
     focusProviderHeader();
   }
 }
-function openProviderMenuOnHover() {
-  if (providerMenuOpen.value || choiceLoading.value || !groupedModelOptions.value.length) {
+function openProviderMenuOnHover(event: PointerEvent) {
+  // 触摸会补发鼠标事件。提前展开会让随后的点击落在二级页的返回按钮上。
+  if (event.pointerType !== 'mouse' || providerMenuOpen.value || choiceLoading.value || !groupedModelOptions.value.length) {
     return;
   }
   positionProviderMenu();
@@ -5148,12 +5148,12 @@ function escClosePop(): boolean {
     autoPopOpen.value = false;
     return true;
   }
-  if (comboPopOpen.value) {
-    closeComboPop();
-    return true;
-  }
   if (providerMenuOpen.value) {
     closeProviderMenu(true);
+    return true;
+  }
+  if (comboPopOpen.value) {
+    closeComboPop();
     return true;
   }
   if (fullRiskOpen.value) {
@@ -5938,6 +5938,10 @@ html[data-palette='zcode'] .dcs-comp {
   corner-shape: squircle;
   position: relative;
   z-index: 1;
+}
+/* 项目栏热区在第 2 层，只在模型面板展开时让输入卡盖过它。 */
+.folder-card.has-folder-bar .box:has(.mpop) {
+  z-index: 3;
 }
 /* 项目选择菜单打开时，输入卡上方的空态欢迎文字让位（隐藏但保留布局，菜单锚点不跳） */
 :global(.main.ag-empty:has(.dcs-comp[data-folder-menu-open]) > .ag-dcol:has(.ag-h1)) {

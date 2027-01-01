@@ -1637,7 +1637,7 @@ onBeforeUnmount(() => {
    页脚右侧的「清空全部…」滚到底时正好被它压住，只在这个壳层里给页脚让出这块位置；
    设置工作台里没有悬浮球（页面不在 .app-main 下），不受影响 */
 @media (min-width: 993px) {
-  :global(.app-main) .mem-foot {
+  .app-main .dcs-as-memory .mem-foot {
     padding-right: 72px;
   }
 }

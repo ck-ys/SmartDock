@@ -31,7 +31,7 @@
       </div>
 
       <!-- ============ 设置页签：任务标题 / 调度 / 指令 三段（+外部工具，能力不倒退） ============ -->
-      <section v-else-if="tab === 'set'" class="edit-card" aria-label="自动化设置">
+      <section v-else-if="tab === 'set'" class="edit-card" aria-label="自动化设置" :inert="isNew && saving">
         <div class="field">
           <label for="auto-title">任务标题</label>
           <el-input id="auto-title" v-model="form.title" maxlength="60" show-word-limit placeholder="例如：每天 9 点的工作摘要" />
@@ -112,7 +112,7 @@
             show-word-limit
             placeholder="写一句人话，例如：把昨天的工作进展和今天的重点整理成摘要。"
           />
-          <p class="field-hint">到点后模型会自己挑合适的技能和只读工具；写操作一律不执行。</p>
+          <p class="field-hint">到点后模型会自己挑合适的技能和只读工具，不执行写操作。</p>
         </div>
 
         <div class="field">
@@ -216,9 +216,9 @@
           <button v-if="!isNew" class="btn-ghost btn-danger" type="button" @click="remove">删除</button>
           <button class="btn-ghost" type="button" @click="goList">返回</button>
         </div>
-        <!-- Q4 案1：底部只读说明——当前用哪个模型、只读工具、写操作要确认；不在这里换模型
+        <!-- Q4 案1：底部只读说明——当前用哪个模型、只读工具、不执行写操作；不在这里换模型
              （避免和会话级模型选择打架）。模型名 = model-choice 真值，拉不到就写「按租户配置」。 -->
-        <p class="model-line">模型 {{ modelName || '按租户配置' }} · 只读工具 · 写操作需确认</p>
+        <p class="model-line">模型 {{ modelName || '按租户配置' }} · 只读工具 · 不执行写操作</p>
         <p class="edit-footnote">失败不自动重试；连续 3 次失败会自动停用，改好再手动打开。每人最多 5 条。</p>
       </section>
 
@@ -277,7 +277,7 @@
  * 渲染在工作台主区槽内（Q3），不出面包屑；?tpl= 携带模板 key 预填（列表页模板四卡入口）。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/store/modules/user';
 import { getAssistantModelChoice } from '@/api/smartdock/assistant';
@@ -346,7 +346,7 @@ const previewDialog = reactive({
 /** Q4-1：计费关闭时预算区只给提示，不展示/编辑假 0 的预算数字（缺字段按开着算） */
 const billingOff = ref(false);
 
-const form = reactive({
+const emptyForm = () => ({
   title: '',
   prompt: '',
   scheduleType: 'DAILY' as ScheduleKind,
@@ -360,18 +360,49 @@ const form = reactive({
   budgetPerRunCredits: null as number | null,
   approverUserId: null as number | string | null
 });
+const form = reactive(emptyForm());
+// 同一编辑组件会被复用。一次加载对应一代，即使 A → B → A 也不能接收第一次 A 的回包。
+let generation = 0;
+let savedForm = '';
+let confirming = false;
+async function confirmSwitch() {
+  if (!savedForm || JSON.stringify(form) === savedForm) return true;
+  if (confirming) return false;
+  confirming = true;
+  try {
+    await ElMessageBox.confirm('切换后未保存的修改会丢失。', '放弃修改并切换？', {
+      cancelButtonText: '留在这里',
+      confirmButtonText: '放弃修改并切换',
+      autofocus: false,
+      type: 'warning',
+      closeOnHashChange: false
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    confirming = false;
+  }
+}
+
+onBeforeRouteLeave(confirmSwitch);
+onBeforeRouteUpdate((to, from) => {
+  if (to.params.id !== from.params.id || (to.params.id === 'new' && to.query.tpl !== from.query.tpl)) return confirmSwitch();
+});
+
 /** 计费批 Q8=1：审批人候选（本租户同事） */
 const approverOptions = ref<AutomationApprover[]>([]);
 const approverLoading = ref(false);
 async function searchApprovers(keyword: string) {
+  const current = generation;
   approverLoading.value = true;
   try {
     const res = (await listAutomationApprovers(keyword)) as unknown as { data?: AutomationApprover[] };
-    approverOptions.value = (res?.data ?? []) as AutomationApprover[];
+    if (current === generation) approverOptions.value = res?.data ?? [];
   } catch {
     // 拉不到不影响保存（保存时后端校验审批人是否本单位）
   } finally {
-    approverLoading.value = false;
+    if (current === generation) approverLoading.value = false;
   }
 }
 const mcpOptions = ref<AssistantMcpMemberRow[]>([]);
@@ -450,9 +481,13 @@ function toggleDay(d: number) {
   else form.weekdays.push(d);
 }
 
+const ready = computed(() => allowed.value && !loading.value && !failed.value && (isNew.value || String(row.value?.id) === id.value));
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewRequest = 0;
 function schedulePreview() {
+  const request = ++previewRequest;
   if (previewTimer) clearTimeout(previewTimer);
+  if (!ready.value) return;
   previewTimer = setTimeout(async () => {
     if (!form.scheduleTime) {
       preview.value = [];
@@ -475,9 +510,9 @@ function schedulePreview() {
       });
       // 编辑页带上 id：调度没改时后端沿用它原来的节奏锚点日，预览与保存后一致（每 N 天 / 周 / 月 / 年）
       const res = await previewSchedule({ ...params, id: isNew.value ? undefined : id.value });
-      preview.value = ((res as unknown as { data?: string[] })?.data ?? []) as string[];
+      if (request === previewRequest) preview.value = (res as unknown as { data?: string[] })?.data ?? [];
     } catch {
-      preview.value = [];
+      if (request === previewRequest) preview.value = [];
     }
   }, 250);
 }
@@ -550,26 +585,47 @@ function applyTemplate() {
   }
 }
 
+function invalidate() {
+  generation++;
+  previewRequest++;
+  if (previewTimer) clearTimeout(previewTimer);
+  stopPoll();
+}
+
 async function load() {
+  invalidate();
+  const current = generation;
+  loading.value = !isNew.value;
+  failed.value = saving.value = running.value = exporting.value = previewBusy.value = false;
+  previewDialog.visible = false;
+  previewDialog.data = null;
+  tab.value = 'set';
+  row.value = null;
+  runs.value = [];
+  preview.value = [];
+  savedForm = '';
+  Object.assign(form, emptyForm());
+  billingOff.value = false;
+  approverOptions.value = [];
+  void searchApprovers('');
   if (isNew.value) {
-    row.value = null;
-    runs.value = [];
     applyTemplate();
+    savedForm = JSON.stringify(form);
     schedulePreview();
-    await checkQuota();
+    await checkQuota(current);
     return;
   }
-  loading.value = true;
-  failed.value = false;
   try {
     const res = await getAutomation(id.value);
+    if (current !== generation) return;
     const data = (res as unknown as { data?: AutomationRow })?.data;
-    if (!data) throw new Error('empty');
+    if (!data || String(data.id) !== id.value) throw new Error('unexpected automation');
     if (data.builtin === '1') {
-      ElMessage.info('内置项只能开关，不能编辑');
+      ElMessage.info(data.canToggle ? '内置项只能开关，不能编辑' : '内置项由管理员开关，不能编辑');
       goList();
       return;
     }
+    if (!data.canEdit) throw new Error('cannot edit automation');
     row.value = data;
     billingOff.value = isBillingOff(data);
     form.title = data.title;
@@ -592,10 +648,19 @@ async function load() {
       ];
     }
     await loadRuns();
+    if (current !== generation) return;
+    savedForm = JSON.stringify(form);
+    if (runs.value.some((r) => r.status === 'RUNNING')) {
+      tab.value = 'hist';
+      startPoll();
+    }
   } catch {
-    failed.value = true;
+    if (current === generation) failed.value = true;
   } finally {
-    loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+      schedulePreview();
+    }
   }
 }
 
@@ -603,9 +668,10 @@ async function load() {
  * 上限预检：直接打开 /agent/automation/new 会绕过列表页的按钮置灰。
  * 读不到就交给服务端兜底（保存时返回 400 并提示），这里不挡人。
  */
-async function checkQuota() {
+async function checkQuota(current: number) {
   try {
     const res = await listAutomations();
+    if (current !== generation) return;
     const list = ((res as unknown as { data?: AutomationRow[] })?.data ?? []) as AutomationRow[];
     // Q4-1：新建页没有单条 AutomationVo，从列表行上取同一租户下发的 billingEnabled（取不到按开着算）
     const flag = list.find((r) => typeof r.billingEnabled === 'boolean');
@@ -621,12 +687,15 @@ async function checkQuota() {
 
 async function loadRuns() {
   if (isNew.value) return;
+  const current = generation;
   const res = await listAutomationRuns(id.value, 20);
-  runs.value = ((res as unknown as { data?: AutomationRunRow[] })?.data ?? []) as AutomationRunRow[];
+  if (current === generation) runs.value = (res as unknown as { data?: AutomationRunRow[] })?.data ?? [];
 }
 
 async function save() {
-  if (!valid.value || saving.value) return;
+  if (!ready.value || !valid.value || saving.value) return;
+  const current = generation;
+  const submitted = JSON.stringify(form);
   saving.value = true;
   const schedule = toSchedulePayload({
     scheduleType: form.scheduleType,
@@ -647,25 +716,26 @@ async function save() {
   };
   try {
     const res = isNew.value ? await createAutomation(payload) : await updateAutomation(id.value, payload);
+    if (current !== generation) return;
     const data = (res as unknown as { data?: AutomationRow })?.data;
+    savedForm = submitted;
     ElMessage.success(isNew.value ? '已创建，到点会自动跑' : '已保存');
     if (isNew.value && data?.id != null) {
-      router.replace({ path: `/agent/automation/${data.id}` });
-      row.value = data;
-      await loadRuns();
-    } else if (data) {
+      await router.replace({ path: `/agent/automation/${data.id}` });
+    } else if (data && String(data.id) === id.value) {
       row.value = data;
     }
   } catch {
     // 拦截器统一提示
   } finally {
-    saving.value = false;
+    if (current === generation) saving.value = false;
   }
 }
 
 /** Q1：只读预算预演——不调用模型、不扣费、不写运行记录 */
 async function onPreview() {
-  if (isNew.value || previewBusy.value) return;
+  if (!ready.value || isNew.value || previewBusy.value) return;
+  const current = generation;
   previewBusy.value = true;
   previewDialog.visible = true;
   previewDialog.loading = true;
@@ -673,29 +743,35 @@ async function onPreview() {
   previewDialog.data = null;
   try {
     const res = await previewAutomationBudget(id.value);
+    if (current !== generation) return;
     previewDialog.data = (res as unknown as { data?: AutomationBudgetPreview })?.data ?? null;
     if (!previewDialog.data) previewDialog.failed = true;
   } catch {
-    previewDialog.failed = true;
+    if (current === generation) previewDialog.failed = true;
   } finally {
-    previewDialog.loading = false;
-    previewBusy.value = false;
+    if (current === generation) {
+      previewDialog.loading = false;
+      previewBusy.value = false;
+    }
   }
 }
 
 async function runNow() {
-  if (running.value) return;
+  if (!ready.value || isNew.value || running.value) return;
+  const current = generation;
   running.value = true;
   try {
     await runAutomation(id.value);
+    if (current !== generation) return;
     ElMessage.success('已开始运行，跑完会发站内通知');
     await loadRuns();
+    if (current !== generation) return;
     tab.value = 'hist';
     startPoll();
   } catch {
     // 拦截器统一提示
   } finally {
-    running.value = false;
+    if (current === generation) running.value = false;
   }
 }
 
@@ -708,13 +784,16 @@ let pollFails = 0;
 function startPoll() {
   if (pollTimer) return;
   pollFails = 0;
+  const current = generation;
   pollTimer = setInterval(async () => {
     // 批A三审 P1：loadRuns 没 try/catch——一次 5xx 就是每 5s 一个未处理 rejection；
     // 连错 3 次直接停轮询（页面还有手动刷新），别无限打
     try {
       await loadRuns();
+      if (current !== generation) return;
       pollFails = 0;
     } catch {
+      if (current !== generation) return;
       if (++pollFails >= 3) {
         stopPoll();
         return;
@@ -727,7 +806,10 @@ function startPoll() {
     try {
       const res = await getAutomation(id.value);
       const data = (res as unknown as { data?: AutomationRow })?.data;
-      if (data) row.value = data;
+      if (current === generation && row.value && data && String(data.id) === id.value) {
+        row.value.runCount = data.runCount;
+        row.value.successCount = data.successCount;
+      }
     } catch {
       // 计数刷新失败不影响页面
     }
@@ -741,7 +823,9 @@ function stopPoll() {
 }
 
 async function remove() {
-  if (!row.value) return;
+  if (!ready.value || !row.value) return;
+  const current = generation;
+  const target = id.value;
   try {
     await ElMessageBox.confirm(`删除「${row.value.title}」？删除后不再到点运行，已有的运行记录也一并隐藏。`, '删除自动化', {
       confirmButtonText: '删除',
@@ -751,8 +835,11 @@ async function remove() {
   } catch {
     return;
   }
+  if (current !== generation || target !== id.value || !ready.value) return;
   try {
-    await deleteAutomation(id.value);
+    await deleteAutomation(target);
+    if (current !== generation) return;
+    savedForm = '';
     ElMessage.success('已删除');
     goList();
   } catch {
@@ -762,38 +849,30 @@ async function remove() {
 
 /** 计费批 Q9=1：导出这条自动化的运行记录 CSV（最多 5,000 行，带扣费来源） */
 async function exportRuns() {
-  if (isNew.value || exporting.value) return;
+  if (!ready.value || isNew.value || exporting.value) return;
+  const current = generation;
   exporting.value = true;
   try {
     await exportAutomationRuns(id.value);
   } catch {
     // 拦截器统一提示（超 5,000 行会返回 400 人话）
   } finally {
-    exporting.value = false;
+    if (current === generation) exporting.value = false;
   }
 }
 
-onMounted(async () => {
-  void loadMcpOptions();
-  void loadModelName();
+onMounted(() => {
   if (!allowed.value) {
     // 先判权限再发请求：无权用户不该先吃一次审批人接口的 403（2026-12-13 多审 P2）
     router.replace('/403');
     return;
   }
-  void searchApprovers('');
-  await load();
-  // 进页面时若还有在跑的（刷新页面/从通知回来），继续追到结束
-  if (runs.value.some((r) => r.status === 'RUNNING')) {
-    tab.value = 'hist';
-    startPoll();
-  }
+  void loadMcpOptions();
+  void loadModelName();
+  watch([id, () => (isNew.value ? route.query.tpl : undefined)], load, { immediate: true });
 });
 
-onBeforeUnmount(() => {
-  if (previewTimer) clearTimeout(previewTimer);
-  stopPoll();
-});
+onBeforeUnmount(invalidate);
 </script>
 
 <style lang="scss" scoped>

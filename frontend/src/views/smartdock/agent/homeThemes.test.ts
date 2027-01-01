@@ -68,10 +68,10 @@ describe('Q1 首页卡片统一：5 套主题走 homeCardView，副标题改实�
     expect(template).toContain('今天帮你做点什么');
   });
 
-  it('卡片只填进输入框、不自动发送；技能库入口保留', () => {
+  it('卡片只填进输入框、不自动发送；全部技能一步直达技能清单', () => {
     expect(script).toContain('wsRef.value?.setDraft(sentenceOf(s));');
     expect(script).not.toMatch(/function pick\(s: SkillCandoRow\)[\s\S]{0,400}?emit\('send'/);
-    expect(template).toContain("@click=\"go('/agent/caps')\"");
+    expect(template).toContain('@click="go(\'/agent/settings?s=skills\')"');
   });
 
   it('卡片区有「换一批」：只轮换卡片池，不引入分时问候和插件推荐', () => {
@@ -103,7 +103,7 @@ describe('C6 共用逻辑不回退（v9 权限 / 三态 / 预填）', () => {
   });
   it('技能条开启引导、全部技能入口与不可用计数仍在', () => {
     expect(template).toContain('<ModuleEnableGuide');
-    expect(template).toContain('@click="go(\'/agent/caps\')"');
+    expect(template).toContain('@click="go(\'/agent/settings?s=skills\')"');
     expect(template).toContain('unavailableSkillCount');
   });
   it('悬停 / 点击预填与深链、提示条高度逻辑仍在', () => {

@@ -28,7 +28,9 @@ function fnBody(src: string, start: string, endMarker?: string): string {
 
 describe('Q10-26 Ctrl/Cmd+F 查找条接线', () => {
   it('纯函数模块被引入，当前会话匹配用它算、跳转用 jumpToTurn', () => {
-    expect(ws).toContain("import { cycleFindIndex, findCountText, findTurnMatches, type FindScope } from './conversationFind';");
+    expect(ws).toContain(
+      "import { advanceFindIndex, cycleFindIndex, findCountText, findTurnMatches, nextTaskSearchState, type FindScope } from './conversationFind';"
+    );
     expect(ws).toContain('findTurnMatches(state.turns, findQuery.value)');
     expect(ws).toContain('cycleFindIndex(');
     expect(ws).toContain('findCountText(');

@@ -10,6 +10,10 @@ const navbar = readFileSync(resolve(__dirname, 'Navbar.vue'), 'utf8');
  * 手机档搜索图标同样补名字，并能用键盘打开。
  */
 describe('顶栏图标按钮读屏名字（N-04）', () => {
+  it('头像菜单触发器有名称，头像图像不重复报读', () => {
+    expect(navbar).toMatch(/<div[^>]*avatar-wrapper[^>]*aria-label="账户菜单"[^>]*>\s*<img[^>]*alt=""/);
+  });
+
   it('消息按钮：button 带 aria-label="消息" 与 title="消息"', () => {
     expect(navbar).toMatch(/<button[^>]*aria-label="消息"[^>]*title="消息"[^>]*>/);
     const tag = navbar.slice(navbar.indexOf('aria-label="消息"') - 140, navbar.indexOf('aria-label="消息"') + 80);

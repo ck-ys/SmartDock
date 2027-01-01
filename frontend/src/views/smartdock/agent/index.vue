@@ -98,7 +98,7 @@
             </p>
             <p v-if="canUseAssistant" class="ag-chips-meta">
               技能库 · {{ catalog.length }} 个技能<template v-if="unavailableSkillCount > 0"> · {{ unavailableSkillCount }} 个暂不可用</template> ·
-              <button type="button" class="ag-chips-more" @click="go('/agent/caps')">全部技能 →</button>
+              <button type="button" class="ag-chips-more" @click="go('/agent/settings?s=skills')">全部技能 →</button>
             </p>
           </section>
         </div>
@@ -543,7 +543,9 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 .ag-cards-shuffle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-height: 32px;
   margin-left: auto;
   padding: 0;
   border: 0;
@@ -704,6 +706,11 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   color: var(--faint);
 }
 .ag-chips-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  min-height: 32px;
   padding: 0;
   border: 0;
   background: none;
@@ -984,6 +991,11 @@ html[data-ws-theme='scheme-3'] {
 }
 
 @media (max-width: 992px) {
+  /* Q8-1：手机档两个快捷动作点击区抬到至少 36 像素高（字号与图标不变） */
+  .ag-cards-shuffle,
+  .ag-chips-more {
+    min-height: 36px;
+  }
   .agent-ws :deep(.dcs-as-session) {
     height: calc(100vh - var(--notice-h, 0px));
     height: calc(100dvh - var(--notice-h, 0px));

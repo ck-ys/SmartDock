@@ -19,13 +19,14 @@
           v-if="daysMode === 'custom'"
           v-model="days"
           :min="1"
-          :max="365"
+          :max="analyticsDayLimit(tab)"
           :step="1"
           size="default"
           controls-position="right"
           style="width: 110px; margin-left: 8px"
           @change="onDaysChange"
         />
+        <span v-if="tab === 'activity'" class="muted small days-limit">最多 90 天</span>
         <el-button v-hasPermi="['analytics:center:edit']" :loading="rebuilding" @click="rebuild"> 重建汇总 </el-button>
         <el-button :loading="loading" @click="reloadCurrent">刷新</el-button>
       </template>
@@ -40,7 +41,8 @@
     </p>
     <div class="meta-line">
       <!-- 单源重构批末: 恒单源,「数据源 dcs」技术字眼标签不再展示 -->
-      <span class="muted">统计区间 {{ overview.from || '—' }} ~ {{ overview.to || '—' }}</span>
+      <span v-if="tab === 'activity'" class="muted">{{ activityHeaderText(activityData) }}</span>
+      <span v-else class="muted">统计区间 {{ overview.from || '—' }} ~ {{ overview.to || '—' }}</span>
       <span class="muted">口径：<span class="trend-seg">使用次数=全部操作事件 ·</span> <span class="trend-seg">活跃用户=去重人员 ·</span> <span class="trend-seg">会话=一次连续使用 ·</span> <span class="trend-seg">单页离开=只做一件事就走</span></span>
     </div>
 
@@ -523,7 +525,7 @@
           <template #header>
             <div class="panel-head">
               <span>活跃用户</span>
-              <span class="muted">DAU/WAU/MAU 滚动窗口 · 粘性 = DAU÷MAU</span>
+              <span class="muted">周活看 7 天，月活看 30 天</span>
             </div>
           </template>
           <div class="ui-kpi-strip analytics-kpi">
@@ -545,11 +547,7 @@
             </div>
           </div>
           <v-chart v-if="activityData?.dayList?.length" class="trend-chart" :option="activityOption" autoresize />
-          <div class="muted small" style="margin-top: 8px">
-            最新一天（{{ activityData?.newVsReturning?.statDate || '—' }}）构成：新用户
-            {{ formatNumber(activityData?.newVsReturning?.newVisitors) }} 人 · 老用户
-            {{ formatNumber(activityData?.newVsReturning?.returningVisitors) }} 人
-          </div>
+          <div class="muted small" style="margin-top: 8px">{{ activityCompositionText(activityData?.newVsReturning) }}</div>
         </el-card>
       </el-tab-pane>
 
@@ -838,6 +836,10 @@ import {
   getAnalyticsOverview,
   getAnalyticsAdoption,
   getAnalyticsActivity,
+  activityCompositionText,
+  activityHeaderText,
+  analyticsDayLimit,
+  clampAnalyticsDays,
   getAnalyticsCrossSource,
   getAnalyticsFunnelLoss,
   getAnalyticsPaths,
@@ -896,7 +898,8 @@ const route = useRoute();
 const source = ref(String(route.query.source || 'dcs'));
 // 真实数据优先: 首挂单轮加载(三审 dspro P1)——onMounted 等清单→autoPick→一次加载, 不再双载
 const initialSource = source.value;
-const days = ref(Math.min(Math.max(Number(route.query.days) || 30, 1), 365));
+const initialTab = String(route.query.tab || 'overview');
+const days = ref(clampAnalyticsDays(initialTab, route.query.days));
 const PRESET_DAYS = new Set([7, 30, 90]);
 const daysMode = ref(PRESET_DAYS.has(days.value) ? String(days.value) : 'custom');
 const syncQuery = () => {
@@ -912,7 +915,7 @@ const syncQuery = () => {
   }
   router.replace({ query: q }).catch(() => undefined);
 };
-const tab = ref(String(route.query.tab || 'overview'));
+const tab = ref(initialTab);
 const loading = ref(false);
 const rebuilding = ref(false);
 /** 图表色随主题切换（A 墨青 / D 青柠），切深色时 SVG 画布自动重算 */
@@ -956,6 +959,8 @@ const hasOverviewData = computed(() => {
 });
 const overviewLoading = ref(false);
 const breakdownLoading = ref(false);
+/** 批3B: 报错≠没数据——加载失败置位错误条+可重试; 空数据源仍显示正常空态 */
+const loadErrors = reactive<Record<string, boolean>>({});
 
 // E 片单源重构: 渠道/地域是外部网站概念, 统一事件流没有这两个字段(恒"(未知)"), 两卡退役
 const breakdowns = reactive<Record<string, AnalyticsBreakdownRow[]>>({
@@ -1631,12 +1636,20 @@ const funnelLoss = ref<AnalyticsFunnelLoss | null>(null);
 
 const activityData = ref<AnalyticsActivity | null>(null);
 const activityLoading = ref(false);
-let loadActivity = async () => {
+let activityReqSeq = 0;
+const loadActivity = async () => {
+  // 快速切换区间时，只让最后一次请求更新图表和错误提示。
+  const seq = ++activityReqSeq;
   activityLoading.value = true;
+  activityData.value = null;
+  loadErrors.activity = false;
   try {
-    activityData.value = await getAnalyticsActivity(source.value, days.value);
+    const data = await getAnalyticsActivity(source.value, days.value);
+    if (seq === activityReqSeq) activityData.value = data;
+  } catch {
+    if (seq === activityReqSeq) loadErrors.activity = true;
   } finally {
-    activityLoading.value = false;
+    if (seq === activityReqSeq) activityLoading.value = false;
   }
 };
 const activityOption = computed<any>(() => ({
@@ -1787,8 +1800,6 @@ const rebuild = async () => {
   }
 };
 
-/** 批3B: 报错≠没数据——加载失败置位错误条+可重试; 空数据源仍显示正常空态 */
-const loadErrors = reactive<Record<string, boolean>>({});
 const wrapLoad =
   (key: string, fn: () => Promise<unknown>): (() => Promise<void>) =>
   async () => {
@@ -1809,7 +1820,6 @@ loadRetention = wrapLoad('retention', loadRetention);
 loadSessions = wrapLoad('sessions', loadSessions);
 loadCustom = wrapLoad('custom', loadCustom);
 loadPaths = wrapLoad('paths', loadPaths);
-loadActivity = wrapLoad('activity', loadActivity);
 loadRealtime = wrapLoad('realtime', loadRealtime);
 loadCross = wrapLoad('cross', loadCross);
 const retryFailed = () => reloadCurrent();
@@ -1832,14 +1842,14 @@ const onSourceChange = async () => {
 /** 批3A: 预设档直切; 「自定义」档保持当前天数等用户输入 */
 const onDaysModeChange = async () => {
   if (daysMode.value !== 'custom') {
-    days.value = Number(daysMode.value) || 30;
+    days.value = clampAnalyticsDays(tab.value, Number(daysMode.value) || 30);
     syncQuery();
     await reloadCurrent();
   }
 };
 
 const onDaysChange = async () => {
-  days.value = Math.min(Math.max(Number(days.value) || 30, 1), 365);
+  days.value = clampAnalyticsDays(tab.value, days.value);
   clearSessionRange();
   syncQuery();
   await reloadCurrent();
@@ -1880,6 +1890,11 @@ const reloadCurrent = async () => {
 const onTabChange = async () => {
   if (tab.value !== 'realtime') {
     stopRealtime();
+  }
+  // 活跃分析最多 90 天：从其它页签带过来的 365 在这里夹回，其余报表不受影响
+  if (tab.value === 'activity' && days.value > analyticsDayLimit(tab.value)) {
+    days.value = analyticsDayLimit(tab.value);
+    daysMode.value = PRESET_DAYS.has(days.value) ? String(days.value) : 'custom';
   }
   syncQuery();
   await reloadCurrent();
@@ -1981,6 +1996,9 @@ onActivated(async () => {
 .days-select {
     width: 120px;
   }
+}
+.days-limit {
+  white-space: nowrap;
 }
 /* el-table 走 CSS 变量：表头无底带、行线走令牌、正文灰阶（不重写组件） */
 .analytics-page :deep(.el-table) {

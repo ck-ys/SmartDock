@@ -634,6 +634,11 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+html[data-skin='t1']:not(.dark) .dict-page .link-type {
+  color: #174ba3;
+  text-decoration: underline;
+}
+
 .dict-grid {
   row-gap: 16px;
 }

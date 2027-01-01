@@ -85,8 +85,11 @@ describe('Q10-17 服务端未读同步接线', () => {
     const fn = fnBody(ws, 'function markOpenedRead(c: AssistantConversation)');
     expect(fn).toContain('c.unread = false');
     expect(fn).toContain('markConversationRead(c.id)');
-    const open = fnBody(ws, 'async function openConversation(c: AssistantConversation', '  // 业务批10 #2 P1');
+    const open = fnBody(ws, 'async function openConversation(c: AssistantConversation', '/** 批A：检测到自动压缩');
+    // Q5-1 D14：已读必须等目标真正打开成功（applyHistory + openingGuard.commit）后再发
     expect(open).toContain('markOpenedRead(c);');
+    expect(open.indexOf('markOpenedRead(c);')).toBeGreaterThan(open.indexOf('openingGuard.commit(mySeq);'));
+    expect(open.slice(0, open.indexOf("interruptGuard.proceed('switch', c.threadId)"))).not.toContain('markOpenedRead(c);');
   });
 
   it('任务行显示未读标记（不只靠颜色：title/aria-label 写明未读），且当前选中行不显示', () => {

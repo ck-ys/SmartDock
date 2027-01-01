@@ -30,6 +30,7 @@ import { createApp, h, nextTick } from 'vue';
 import Page, {
   customerSafeRules,
   customerTextBlocked,
+  expiredAlertText,
   formatDateTime,
   formatMoney,
   formatMultiplier,
@@ -166,8 +167,9 @@ describe('客户页接线守卫', () => {
     expect(page).toContain('生效中');
     expect(page).toContain('未订阅');
     expect(page).toContain('已到期');
-    expect(page).toContain('套餐已到期，已停止套餐积分');
-    expect(page).toContain('自行开启「自动扣余额」');
+    expect(expiredAlertText(false, true)).toBe('套餐已到期，AI 调用已暂停。续费或购买新套餐后可恢复。');
+    expect(expiredAlertText(false, false)).toBe('套餐已到期，AI 调用已暂停。请联系管理员。');
+    expect(expiredAlertText(true, false)).toBe('套餐已到期，已开启「自动扣余额」，继续对话按钱包余额计费。');
     expect(page).toContain('加油包自购买起 12 个月有效，过期未用失效');
     expect(page).toContain('未过期部分暂时冻结，续费后恢复');
     expect(page).toContain('每周剩余');

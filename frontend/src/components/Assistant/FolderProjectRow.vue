@@ -86,7 +86,7 @@
         :aria-label="`项目操作 · ${folder.name}`"
         :style="{ left: menuPos.left + 'px', top: menuPos.top + 'px' }"
         @click.stop
-        @keydown.stop
+        @keydown="onMenuKeydown"
       >
         <button type="button" role="menuitem" class="fpr-mi" @click="pick('change-icon')">更改项目图标</button>
         <button type="button" role="menuitem" class="fpr-mi" @click="pick('rename')">重命名</button>
@@ -276,9 +276,23 @@ function onDocDown(e: Event) {
   closeMenu();
 }
 function onDocKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    closeMenu(true);
+  if (e.key !== 'Escape' || !menuOpen.value) {
+    return;
   }
+  // Q5-1 D16：捕获阶段先吃掉 Esc——只关最上层项目菜单并回焦，不再传给页面 Esc 分层（避免顺带停流 / 关别的层）
+  e.preventDefault();
+  e.stopPropagation();
+  closeMenu(true);
+}
+/** Q5-1 D16：菜单内按键由最内层消费；Esc 关菜单并把焦点还给「更多」按钮 */
+function onMenuKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu(true);
+    return;
+  }
+  e.stopPropagation();
 }
 watch(menuOpen, (open) => {
   if (typeof document === 'undefined') {
@@ -286,10 +300,10 @@ watch(menuOpen, (open) => {
   }
   if (open) {
     document.addEventListener('pointerdown', onDocDown, true);
-    document.addEventListener('keydown', onDocKey);
+    document.addEventListener('keydown', onDocKey, true);
   } else {
     document.removeEventListener('pointerdown', onDocDown, true);
-    document.removeEventListener('keydown', onDocKey);
+    document.removeEventListener('keydown', onDocKey, true);
   }
 });
 onBeforeUnmount(() => {
@@ -297,7 +311,7 @@ onBeforeUnmount(() => {
     return;
   }
   document.removeEventListener('pointerdown', onDocDown, true);
-  document.removeEventListener('keydown', onDocKey);
+  document.removeEventListener('keydown', onDocKey, true);
 });
 
 function pick(action: 'change-icon' | 'rename' | 'upload-folder' | 'toggle-pin' | 'toggle-archive') {

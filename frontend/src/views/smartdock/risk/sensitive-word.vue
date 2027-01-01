@@ -576,6 +576,9 @@ onMounted(reload);
 </script>
 
 <style scoped lang="scss">
+html[data-skin='t1']:not(.dark) .sensitive-word-page {
+  --dcs-pill-neg-ink: #ac2626;
+}
 .sensitive-word-page {
   .risk-list-card {
     min-width: 0;

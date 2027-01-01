@@ -90,8 +90,8 @@
       <!-- 头像：与左下用户行共用同一份账号菜单 -->
       <div class="avatar-container">
         <UserMenu @layout="setLayout" @feedback="requestFeedback">
-          <div class="right-menu-item hover-effect avatar-wrapper">
-            <img :src="userStore.avatar" class="user-avatar" />
+          <div class="right-menu-item hover-effect avatar-wrapper" aria-label="账户菜单">
+            <img :src="userStore.avatar" class="user-avatar" alt="" />
             <el-icon><caret-bottom /></el-icon>
           </div>
         </UserMenu>

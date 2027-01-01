@@ -55,12 +55,12 @@
       </ol>
     </section>
 
-    <!-- Q2 方案 1：成员版首页第一块「从这里开始」三件事；按真实权限收放，没权限的卡片不渲染 -->
+    <!-- Q2 方案 1：成员版首页第一块「从这里开始」；按真实权限收放，没权限的卡片不渲染；Q6-1 去掉固定数量、按可见卡数排布 -->
     <section v-if="!homeAdmin && memberCards.length" class="ov-panel ov-member-start" aria-label="从这里开始">
       <header class="ov-panel__head">
-        <h2>从这里开始<span>三件事，现在就能做</span></h2>
+        <h2>从这里开始<span>现在就能做</span></h2>
       </header>
-      <div class="ov-member-start__grid">
+      <div class="ov-member-start__grid" :class="'is-' + memberCards.length">
         <article v-for="card in memberCards" :key="card.key" class="ov-member-start__card">
           <b>{{ card.title }}</b>
           <p>{{ card.desc }}</p>
@@ -852,6 +852,13 @@ onMounted(loadAll);
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 12px;
+  /* Q6-1：卡片按可见数量排布——两张各占一半；只有一张时收在可读宽度内，不拉满整行 */
+  &.is-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  &.is-1 {
+    grid-template-columns: minmax(0, 420px);
+  }
 }
 .ov-member-start__card {
   display: flex;
@@ -1031,7 +1038,9 @@ onMounted(loadAll);
 
 @media (max-width: 768px) {
   .ov-start__list,
-  .ov-member-start__grid {
+  .ov-member-start__grid,
+  .ov-member-start__grid.is-1,
+  .ov-member-start__grid.is-2 {
     grid-template-columns: minmax(0, 1fr);
   }
   .cockpit {

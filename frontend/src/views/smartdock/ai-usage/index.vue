@@ -411,21 +411,22 @@
           <div v-else-if="analysis && analysis.summary && Number(analysis.summary.calls) === 0" class="usage-state">
             所选时间窗口内没有调用记录。
           </div>
-          <el-row :gutter="14">
+          <div v-else-if="analysisMeta.hideAmountCharts" class="usage-state">价格信息不完整，暂时无法显示金额图。</div>
+          <el-row v-show="!analysisError && !analysisMeta.hideAmountCharts" :gutter="14">
             <el-col :span="24">
-              <div class="chart-title">每日消耗趋势（金额柱 + 次数线）</div>
+              <div class="chart-title">{{ analysisMeta.trendTitle }}</div>
               <div ref="trendRef" class="chart chart-lg" />
             </el-col>
             <el-col :xs="24" :sm="12">
-              <div class="chart-title">模型占比（按消耗）</div>
+              <div class="chart-title">{{ analysisMeta.modelTitle }}</div>
               <div ref="modelRef" class="chart" />
             </el-col>
             <el-col :xs="24" :sm="12">
-              <div class="chart-title">消耗前 10 用户（含部门）</div>
+              <div class="chart-title">{{ analysisMeta.userTitle }}</div>
               <div ref="userRef" class="chart" />
             </el-col>
             <el-col :span="24">
-              <div class="chart-title">部门消耗分布</div>
+              <div class="chart-title">{{ analysisMeta.deptTitle }}</div>
               <div ref="deptRef" class="chart" />
             </el-col>
           </el-row>
@@ -450,13 +451,15 @@ import {
   getAiUsageOverview,
   getAiUsageByOperator
 } from '@/api/smartdock/ai';
-import { AiUsageVO, AiUsageOverviewVO, AiUsageByOperatorRow } from '@/api/smartdock/ai/types';
+import type { AiUsageVO, AiUsageOverviewVO, AiUsageByOperatorRow, AiUsageAnalysisVO } from '@/api/smartdock/ai/types';
 import { listTenant } from '@/api/system/tenant';
 import type { TenantVO } from '@/api/system/tenant/types';
 import { tenantLabel } from '@/utils/tenantLabel';
 import { readSelectedTenantMirror } from '@/utils/scopeContext';
 import { useUserStore } from '@/store/modules/user';
 import {
+  analysisAmountRows,
+  analysisChartMeta,
   formatCost,
   formatCount,
   formatTokens,
@@ -464,6 +467,7 @@ import {
   resolveOperatorCallsTotal,
   resolveOperatorWindowLabel,
   toOperatorViewRows,
+  trendChartPoints,
   usageReconcileText,
   usageTenantParams,
   usageViewPermissions,
@@ -874,9 +878,11 @@ const defaultRange = (): [string, string] => {
   return [f(begin), f(end)];
 };
 const analysisRange = ref<[string, string]>(defaultRange());
-const analysis = ref<any>(null);
+const analysis = ref<AiUsageAnalysisVO | null>(null);
 const analysisLoading = ref(false);
 const analysisError = ref(false);
+/** Q7-1（D07）：缺价时标题写已知消耗与缺价次数，纯未知组不画成 0 元 */
+const analysisMeta = computed(() => analysisChartMeta(analysis.value?.summary));
 /** 图表色随主题切换（A 墨青 / D 青柠） */
 const ct = useChartTokens();
 
@@ -923,7 +929,7 @@ const loadAnalysis = async () => {
   analysisError.value = false;
   try {
     const [beginDate, endDate] = analysisRange.value || [];
-    const res: any = await getAiUsageAnalysis({ beginDate, endDate, ...tenantParams.value });
+    const res = await getAiUsageAnalysis({ beginDate, endDate, ...tenantParams.value });
     if (seq !== analysisSeq) return;
     analysis.value = res?.data ?? null;
     analysisError.value = !analysis.value;
@@ -935,16 +941,30 @@ const loadAnalysis = async () => {
     if (seq === analysisSeq) analysisLoading.value = false;
   }
   if (seq === analysisSeq) renderCharts();
+  if (seq === analysisSeq) nextTick(() => resizeCharts());
 };
 
 const renderCharts = () => {
   const data = analysis.value;
   if (!data || !chartsInited) return;
-  // 趋势：金额柱 + 次数线双轴
-  const trend = data.trend || [];
+  if (analysisMeta.value.hideAmountCharts) return;
+  // 趋势：金额柱 + 次数线双轴；纯未知日期柱值为 null，不画成 0 元
+  const trend = trendChartPoints(data.trend || []);
   trendChart?.setOption({
     grid: { left: 60, right: 50, top: 30, bottom: 40 },
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (items: any) => {
+        const idx = Array.isArray(items) ? items[0]?.dataIndex : items?.dataIndex;
+        const pt = trend[idx];
+        if (!pt) return '';
+        const amountText =
+          pt.cost === null
+            ? `价格未知（${pt.unknownCount} 次）`
+            : `已知消耗 ¥${Number(pt.cost).toFixed(4)}${pt.unknownCount > 0 ? ` · 另有 ${pt.unknownCount} 次价格未知` : ''}`;
+        return `${pt.day}<br/>${amountText} · ${pt.calls} 次`;
+      }
+    },
     xAxis: {
       type: 'category',
       data: trend.map((d: any) => d.day?.substring(5)),
@@ -962,26 +982,26 @@ const renderCharts = () => {
       { type: 'value', name: '次', splitLine: { show: false }, nameTextStyle: { color: ct.value.faint }, axisLabel: { color: ct.value.faint } }
     ],
     series: [
-      { name: '消耗(元)', type: 'bar', data: trend.map((d: any) => Number(d.cost || 0)), itemStyle: { color: ct.value.accent }, barMaxWidth: 26 },
+      { name: '已知消耗(元)', type: 'bar', data: trend.map((d: any) => d.cost), itemStyle: { color: ct.value.accent }, barMaxWidth: 26 },
       {
         name: '调用次数',
         type: 'line',
         yAxisIndex: 1,
-        data: trend.map((d: any) => Number(d.calls || 0)),
+        data: trend.map((d: any) => d.calls),
         itemStyle: { color: ct.value.series[1] },
         lineStyle: { color: ct.value.series[1] },
         smooth: true
       }
     ]
   });
-  // 模型占比环图（无数据给空态文案）
-  const models = (data.modelShare || []).map((m: any) => ({
+  // 模型占比环图（只含已知金额；无已知数据给空态文案）
+  const models = analysisAmountRows(data.modelShare || []).map((m: any) => ({
     name: m.model_name || m.modelName || '(未知模型)',
     value: Number(m.cost || 0)
   }));
   modelChart?.setOption({
     color: ct.value.ramp,
-    tooltip: { trigger: 'item', formatter: '{b}<br/>消耗 ¥{c}（{d}%）' },
+    tooltip: { trigger: 'item', formatter: '{b}<br/>已知消耗 ¥{c}（{d}%）' },
     legend: { type: 'scroll', orient: 'vertical', right: 0, top: 'middle', textStyle: { fontSize: 11, color: ct.value.muted } },
     series: [
       {
@@ -991,34 +1011,39 @@ const renderCharts = () => {
         avoidLabelOverlap: true,
         itemStyle: { borderColor: ct.value.surface, borderWidth: 2 },
         label: { show: false },
-        data: models.length ? models : [{ name: '窗口内无调用', value: 0, itemStyle: { color: ct.value.rule } }]
+        stillShowZeroSum: false,
+        data: models
       }
     ]
   });
-  // Top10 用户横向条（含部门）
-  const users = (data.topUsers || []).slice().reverse();
+  // Top10 用户横向条（含部门；只含已知金额）
+  const users = analysisAmountRows(data.topUsers || []).reverse();
   userChart?.setOption({
     grid: { left: 10, right: 70, top: 10, bottom: 20, containLabel: true },
     tooltip: {
       trigger: 'item',
       formatter: (p: any) => {
-        const u = users[p.dataIndex] || {};
-        return `${u.user_name}（${u.dept_name}）<br/>消耗 ¥${Number(p.value || 0).toFixed(4)} · ${u.calls} 次`;
+        const u = users[p.dataIndex];
+        if (!u) return '';
+        const unknownText = Number(u.unknownCount) > 0 ? ` · 另有 ${u.unknownCount} 次价格未知` : '';
+        return `${u.user_name}（${u.dept_name}）<br/>已知消耗 ¥${Number(p.value || 0).toFixed(4)} · ${u.calls} 次${unknownText}`;
       }
     },
     xAxis: { type: 'value', axisLabel: { formatter: (v: number) => v.toFixed(2), color: ct.value.faint }, splitLine: { lineStyle: { color: ct.value.rule } } },
     yAxis: { type: 'category', data: users.map((u: any) => u.user_name), axisLabel: { width: 90, overflow: 'truncate', color: ct.value.muted } },
     series: [{ type: 'bar', data: users.map((u: any) => Number(u.cost || 0)), itemStyle: { color: ct.value.accent }, barMaxWidth: 16 }]
   });
-  // 部门消耗横向条
-  const depts = (data.deptShare || []).slice().reverse();
+  // 部门消耗横向条（只含已知金额）
+  const depts = analysisAmountRows(data.deptShare || []).reverse();
   deptChart?.setOption({
     grid: { left: 10, right: 70, top: 10, bottom: 20, containLabel: true },
     tooltip: {
       trigger: 'item',
       formatter: (p: any) => {
-        const d = depts[p.dataIndex] || {};
-        return `${d.dept_name}<br/>消耗 ¥${Number(p.value || 0).toFixed(4)} · ${d.calls} 次`;
+        const d = depts[p.dataIndex];
+        if (!d) return '';
+        const unknownText = Number(d.unknownCount) > 0 ? ` · 另有 ${d.unknownCount} 次价格未知` : '';
+        return `${d.dept_name}<br/>已知消耗 ¥${Number(p.value || 0).toFixed(4)} · ${d.calls} 次${unknownText}`;
       }
     },
     xAxis: { type: 'value', axisLabel: { formatter: (v: number) => v.toFixed(2), color: ct.value.faint }, splitLine: { lineStyle: { color: ct.value.rule } } },

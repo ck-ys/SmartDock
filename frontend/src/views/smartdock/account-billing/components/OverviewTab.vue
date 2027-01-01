@@ -72,8 +72,8 @@
           <span class="lc-note">套餐状态接口没返回，不代表未订阅；刷新页面或稍后再看。</span>
         </template>
         <template v-else>
-          <strong class="lc-v">未订阅</strong>
-          <span class="lc-note">当前按钱包余额计费；订阅套餐后，对话先扣套餐积分，用完再按下面的开关决定是否扣余额。</span>
+          <strong class="lc-v">{{ standbyCopy.value }}</strong>
+          <span class="lc-note">{{ standbyCopy.note }}</span>
         </template>
         <el-button v-if="showCommercial" link type="primary" @click="goCredit">买套餐 / 看套餐</el-button>
       </div>
@@ -217,7 +217,7 @@ import { Plus, Search, Refresh, RefreshLeft, CaretBottom } from '@element-plus/i
 import type { OperationsMetric } from '@/components/OperationsPageHeader/index.vue';
 import { checkPermi } from '@/utils/permission';
 import { LOW_BALANCE, walletStatusPill, walletStatusText } from '@/utils/walletStatus';
-import { walletRemarkText } from '../walletDisplay';
+import { walletRemarkText, creditStandbyCopy } from '../walletDisplay';
 import {
   listTenantWallet,
   initMainWallet,
@@ -253,6 +253,7 @@ const permOrders = checkPermi(['smartdock:payment-order:list']);
 const permFallback = checkPermi(['smartdock:wallet:fallback']);
 /** 套餐摘要权限（2026-12-13 多审：只有钱包查看权限的角色不该吃套餐接口的 403） */
 const permCredit = checkPermi(['smartdock:aicredit:list']);
+const canSubscribe = checkPermi(['smartdock:aicredit:subscribe']);
 /** 「更多」下拉里只要有一项就不空转 */
 const canManage = computed(() => permDeduct || permStatus);
 
@@ -263,6 +264,8 @@ const deploymentStore = useDeploymentStore();
 const showCommercial = computed(() => canShowCommercialEntry(deploymentStore.mode, userStore.permissions));
 const isSuperAdmin = computed(() => userStore.roles.includes('superadmin'));
 const creditSummary = ref<CreditSummaryVO | null>(null);
+/** Q7-1：套餐是否已到期（区分从未订阅） */
+const subscriptionExpired = ref(false);
 /** 订阅摘要没读出来：不能把「读不到」画成「未订阅」 */
 const creditFailed = ref(false);
 /** 当前角色没有套餐查看权限：说「看不到」而不是吃 403 红条 */
@@ -282,6 +285,7 @@ const weeklyRemaining = computed(() => {
   const s = creditSummary.value;
   return s ? Math.max(0, Number(s.weeklyCap || 0) - Number(s.weeklyUsed || 0)) : 0;
 });
+const standbyCopy = computed(() => creditStandbyCopy({ expired: subscriptionExpired.value, fallbackEnabled: fallbackEnabled.value, canSubscribe }));
 const fallbackText = computed(() => {
   if (fallbackFailed.value) {
     return '「自动扣余额」状态暂时读不到，刷新后再看；这不代表已关闭。';
@@ -296,7 +300,7 @@ const fallbackText = computed(() => {
     return '套餐状态暂时读不到，无法判断「自动扣余额」是否生效；刷新后再看。';
   }
   if (!creditSummary.value?.subscribed) {
-    return '当前没有生效套餐，按钱包余额计费；余额是唯一扣费来源。';
+    return standbyCopy.value.fallbackNote;
   }
   return fallbackEnabled.value
     ? '已开启：套餐用完后自动扣余额，余额不足再拦。'
@@ -309,16 +313,21 @@ const getCreditState = async () => {
   if (!permCredit) {
     // 没有套餐权限就不发请求：否则 axios 拦截器会弹一次 403 红条（Q5 同类问题，2026-12-13 多审）
     creditSummary.value = null;
+    subscriptionExpired.value = false;
     creditFailed.value = true;
     creditDenied.value = true;
   } else {
     creditDenied.value = false;
     try {
-      const res: any = await getCreditPlans();
+      const res = await getCreditPlans();
       creditSummary.value = res.data?.summary || null;
+      subscriptionExpired.value = res.data?.subscriptionExpired === true;
+      // 只有套餐查看权限时不会再请求钱包开关，套餐接口已给出实际生效值。
+      fallbackEnabled.value = res.data?.walletFallbackEnabled === true;
       creditFailed.value = false;
     } catch {
       creditSummary.value = null;
+      subscriptionExpired.value = false;
       creditFailed.value = true;
     }
   }

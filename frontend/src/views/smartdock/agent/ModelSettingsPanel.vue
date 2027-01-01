@@ -963,15 +963,15 @@ onMounted(() => {
   line-height: 18px;
   color: var(--color-foreground-subtle, var(--app-faint));
   white-space: nowrap;
-  &.on {
-    color: #2f855a;
-    border-color: #b7ebc8;
-    background: #f0fbf4;
-  }
+  &.on,
   &.pos {
     color: #2f855a;
     border-color: #b7ebc8;
     background: #f0fbf4;
+
+    html[data-ws-theme='orig-light'] & {
+      color: #206b48;
+    }
   }
   &.muted {
     color: var(--color-foreground-subtle, var(--app-faint));

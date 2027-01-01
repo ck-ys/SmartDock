@@ -53,6 +53,15 @@ describe('内置卡文案（Q5）：每日工作摘要、平台通用', () => {
     expect(BUILTIN_DESC).toContain('每天 08:00');
   });
 
+  it('内置行按真实开关权限说明由谁操作', () => {
+    const builtin = { builtin: '1', prompt: '旧版提示词' };
+    expect(automationDesc({ ...builtin, canToggle: true })).toBe(BUILTIN_DESC);
+    const member = automationDesc({ ...builtin, canToggle: false });
+    expect(member).toContain('由管理员开关');
+    expect(member).not.toContain('只能开关');
+    expect(automationDesc({ ...builtin, builtin: '0', canToggle: false })).toBe(builtin.prompt);
+  });
+
   it('内置行用通用文案；自建行照旧用接口返回的标题与提示词', () => {
     expect(automationTitle({ builtin: '1', title: '旧版摘要' })).toBe(BUILTIN_TITLE);
     expect(automationDesc({ builtin: '1', prompt: '旧版提示词' })).toBe(BUILTIN_DESC);
@@ -65,6 +74,15 @@ describe('页面接线守卫（Q5）', () => {
   const page = read('./index.vue');
   const edit = read('./edit.vue');
   const templateSource = read('./templates.ts');
+
+  it('计划开关与上次结果分开，编辑页只承诺只读操作', () => {
+    for (const label of ['全部', '待运行或运行中', '上次成功', '已暂停', '上次失败']) {
+      expect(page).toContain(`label: '${label}'`);
+    }
+    expect(page).toContain('已开启');
+    expect(edit).toMatch(/class="model-line"[^<]*不执行写操作/);
+    expect(edit).not.toContain('写操作需确认');
+  });
 
   it('列表页副标题只渲染一处（header），tabs 下的重复提示行已移除', () => {
     const subtitle = '按计划跑一段只读查询，结果进通知和会话';
