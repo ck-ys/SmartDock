@@ -27,6 +27,11 @@ public final class ActivityCalculator {
      * @param mauWindow MAU 滚动窗口天数（粘性口径），WAU 固定 7 天
      */
     public static Map<String, Object> compute(List<ActiveDay> rows, int mauWindow) {
+        return compute(rows, mauWindow, null, null);
+    }
+
+    /** 显示区间含首尾。区间前的历史只参与去重，不生成图表点。 */
+    static Map<String, Object> compute(List<ActiveDay> rows, int mauWindow, LocalDate fromDay, LocalDate toDay) {
         TreeMap<Long, java.util.Set<String>> byDay = new TreeMap<>();
         for (ActiveDay row : rows) {
             if (row == null || row.day() == null || row.visitor() == null) {
@@ -44,7 +49,9 @@ public final class ActivityCalculator {
         Long lastWau = null;
         Long lastMau = null;
         Object lastSticky = null;
-        for (Map.Entry<Long, java.util.Set<String>> entry : byDay.entrySet()) {
+        long fromEpoch = fromDay == null ? Long.MIN_VALUE : fromDay.toEpochDay();
+        long toEpoch = toDay == null ? Long.MAX_VALUE : toDay.toEpochDay();
+        for (var entry : byDay.subMap(fromEpoch, true, toEpoch, true).entrySet()) {
             long epochDay = entry.getKey();
             java.util.Set<String> week = union(byDay, epochDay - 6, epochDay);
             java.util.Set<String> month = union(byDay, epochDay - (mauWindow - 1), epochDay);

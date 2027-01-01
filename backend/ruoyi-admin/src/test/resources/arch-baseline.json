@@ -410,7 +410,7 @@
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/assistant/AnalyticsToolProvider.java|org.dromara.common.tenant.helper.TenantHelper|1",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/config/AnalyticsDailyBackfillJob.java|java.util.concurrent.atomic.AtomicBoolean|2",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/ActivityCalculator.java|java.util.HashSet|2",
-    "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/ActivityCalculator.java|java.util.Set|8",
+    "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/ActivityCalculator.java|java.util.Set|7",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/AnalyticsHealthService.java|com.smartdock.profile.engine.ProfileTenantContext|1",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/AnalyticsReplayRunner.java|java.util.List|1",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/analytics/engine/AnalyticsReplayService.java|com.smartdock.profile.engine.ProfileTenantContext|1",

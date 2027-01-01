@@ -394,6 +394,9 @@ export interface AnalyticsFunnelLoss {
 export interface AnalyticsActivity {
   source: string;
   days: number;
+  /** 实际显示的图表区间（含端点，YYYY-MM-DD） */
+  from: string;
+  to: string;
   dayList: string[];
   dau: number[];
   wau: number[];
@@ -402,6 +405,34 @@ export interface AnalyticsActivity {
   latest: { dau: number | null; wau: number | null; mau: number | null; sticky: number | null };
   newVsReturning: { statDate?: string; newVisitors: number; returningVisitors: number };
 }
+
+export const ANALYTICS_DAY_LIMIT = 365;
+export const ANALYTICS_ACTIVITY_DAY_LIMIT = 90;
+
+/** 各页签可选天数上限：活跃分析最多 90 天，其余报表保持 365 天 */
+export const analyticsDayLimit = (tab: string): number => (tab === 'activity' ? ANALYTICS_ACTIVITY_DAY_LIMIT : ANALYTICS_DAY_LIMIT);
+
+/** 按页签上限夹取天数；空值/非法值回落 30，与旧首页默认口径一致 */
+export const clampAnalyticsDays = (tab: string, value: unknown): number => {
+  const n = Number(value);
+  const normalized = Number.isFinite(n) && n !== 0 ? Math.trunc(n) : 30;
+  return Math.min(Math.max(normalized, 1), analyticsDayLimit(tab));
+};
+
+/** 页头图表区间取接口实际响应，避免沿用上次查询或 overview 的区间 */
+export const activityHeaderText = (activity?: { from?: string; to?: string } | null): string => {
+  if (!activity?.from || !activity?.to) return '图表区间 —';
+  return `图表区间 ${activity.from} 至 ${activity.to}`;
+};
+
+/** 图下会话构成：数值是会话次数而不是人数，必须带对应日期与「次」 */
+export const activityCompositionText = (mix?: { statDate?: string; newVisitors?: number; returningVisitors?: number } | null): string => {
+  const fmt = (v?: number) => {
+    if (v === undefined || v === null || Number.isNaN(Number(v))) return '—';
+    return Number(v).toLocaleString('zh-CN');
+  };
+  return `会话构成（${mix?.statDate || '—'}）首次会话 ${fmt(mix?.newVisitors)} 次 · 回访会话 ${fmt(mix?.returningVisitors)} 次`;
+};
 
 export interface AnalyticsRealtimeMinute {
   minute: string;
