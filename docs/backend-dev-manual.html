@@ -2275,7 +2275,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
           <tbody>
             <tr><td>RUNNING</td><td>跑动中；等人工确认（ask_user / interrupt）也是它，仅做收割豁免（收割：后台定时任务把长期无动静的悬挂 run 强制收尾）</td><td>工作态 + 计时；HITL 卡</td></tr>
             <tr><td>COMPLETED</td><td>正常终答</td><td>消息落库</td></tr>
-            <tr><td>FAILED</td><td>失败，六类原因码落 <code>assistant_run_issue</code></td><td>错误卡 + 重试入口</td></tr>
+            <tr><td>FAILED</td><td>失败，七类原因码落 <code>assistant_run_issue</code>（含当天免费额度用完 <code>quota_daily</code>）</td><td>错误卡 + 重试入口</td></tr>
             <tr><td>INTERRUPTED</td><td>模型中断 / 用户停止 / 客户端断连</td><td>确认卡或停止态</td></tr>
           </tbody>
         </table>
@@ -2650,7 +2650,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
 </div>
 <div class="fl-forks">
   <div class="fork"><b class="fk y">正常终答</b><small>→ COMPLETED</small></div>
-  <div class="fork"><b class="fk n">失败</b><small>→ FAILED（六类原因码落 assistant_run_issue）</small></div>
+  <div class="fork"><b class="fk n">失败</b><small>→ FAILED（七类原因码落 assistant_run_issue，含 quota_daily）</small></div>
   <div class="fork"><b class="fk n">中断</b><small>→ INTERRUPTED：模型 interrupt、用户停止、客户端断连三处各写各的</small></div>
 </div>
 <div class="dgm-flow" style="margin-top:9px">

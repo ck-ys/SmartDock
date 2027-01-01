@@ -433,7 +433,7 @@ sequenceDiagram
 | 租户 | `dynamic-tenant:<userId>` | 动态租户镜像 |
 | 助手 | `assistant:thread:<tenantId>:<userId>:<scope>` | 当前会话 threadId |
 | 助手 | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | 思考档位 |
-| 助手 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | 会话级模型 pin |
+| 助手 | `assistant:modelPin:<tenantId>:<userId>:<scope>` | 手选模型 pin（跨任务沿用；无 threadId；点默认行清 pin 恢复跟随） |
 | 助手 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | 旧联网开关存取（模块保留未接线；2026-12-19 起输入框已无开关，内置 `web_search` 默认可用） |
 | 助手 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | 会话级技能 |
 | 助手 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | 自主权档位 |
@@ -587,7 +587,7 @@ sequenceDiagram
 |---|---|---|
 | `thinkTier` | 输入区"快速/平衡/深入" | 总是带 |
 | `autoLevel` | 自主权档位 | 总是带 |
-| `modelConfigId` | 会话级模型 pin | 仅"允许选模型"且用户 pin 了模型时 |
+| `modelConfigId` | 账号级手选模型 pin（跨任务沿用） | 仅"允许选模型"且用户 pin 了模型时 |
 | `skillId` | 会话级技能 | 选中技能时 |
 | `expertId` | 输入框「专家 ▾」选中的专家（`ExpertPicker` / `ExpertChip`，选中态在 `bridge.ts` 的 `selectedExpert`） | 只在选了专家的**新任务首条消息**带；会话建立后不再带（打开已有会话时按会话状态接口的 `expertId` 把标签还原），要换专家得新开任务 |
 | `webSearchEnabled` | 旧联网停用开关字段 | 当前前端不再发送（缺省按可用；仅旧客户端可显式发 `false`） |
@@ -695,7 +695,7 @@ sequenceDiagram
 | 控件 | 存储 | 上游字段 | 备注 |
 |---|---|---|---|
 | 思考档位（快速/平衡/深入） | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | `thinkTier` | 三件套必须齐：brain 图标 + 文字 + chevron |
-| 模型选择 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | `modelConfigId` | 仅 `choiceOn && pin` 才带 |
+| 模型选择 | `assistant:modelPin:<tenantId>:<userId>:<scope>` | `modelConfigId` | 仅 `choiceOn && pin` 才带；按账号跨任务沿用（无 threadId） |
 | 技能 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | `skillId` | 会话级 |
 | 联网 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | `webSearchEnabled` | `'0'` 表示显式停用；旧无 v2 键忽略 |
 | 自主权 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | `autoLevel` | 影响工具审批档 |
