@@ -16,6 +16,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
@@ -41,6 +43,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -178,9 +181,7 @@ class AssistantConversionServiceUnitTest {
     void sameFileTwiceReturnsTheExistingTask() throws Exception {
         putPptx();
         when(workers.countAlive(any())).thenReturn(1L);
-        AssistantConversionTask existing = new AssistantConversionTask();
-        existing.setId(9L);
-        existing.setStatus(AssistantConversionTask.STATUS_RUNNING);
+        AssistantConversionTask existing = runningTask(9L);
         when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(existing);
 
         AssistantConversionService.SubmitResult r = service.submit(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf");
@@ -190,27 +191,64 @@ class AssistantConversionServiceUnitTest {
         verify(tasks, never()).insertOne(any());
     }
 
-    @Test
-    void failedTaskAskedAgainGetsRequeued() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"FAILED", "CANCELED"})
+    void reopeningAnEndedTaskOnlyReturnsItsHistory(String status) throws Exception {
         putPptx();
         when(workers.countAlive(any())).thenReturn(1L);
-        AssistantConversionTask failed = new AssistantConversionTask();
-        failed.setId(10L);
-        failed.setStatus(AssistantConversionTask.STATUS_FAILED);
-        when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(failed);
+        long id = 2138630000000000999L;
+        AssistantConversionTask ended = runningTask(id);
+        ended.setStatus(status);
+        ended.setLeaseOwner(null);
+        ended.setErrorMessage("上次转换失败");
+        ended.setFinishedAt(LocalDateTime.of(2026, 12, 31, 8, 0));
+        when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(ended);
 
-        AssistantConversionService.SubmitResult r = service.submit(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf");
+        var view = service.submitView(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf");
 
-        assertTrue(r.reused());
-        assertEquals(AssistantConversionTask.STATUS_QUEUED, r.task().getStatus());
-        verify(tasks).retry(eq(TENANT), eq(USER), eq(10L));
+        assertTrue(view.reused());
+        assertEquals(id, view.task().id());
+        assertEquals(status, view.task().status());
+        assertFalse(view.message().contains("队列"), "已经结束的任务不能声称在排队");
+        assertEquals(1, view.task().attempts());
+        assertEquals("上次转换失败", view.task().errorMessage());
+        assertNotNull(view.task().finishedAt());
+        verify(tasks).selectByIdempotency(eq(TENANT), anyString());
+        verifyNoMoreInteractions(tasks);
+        verify(queue, never()).publish(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void neitherExistingNorRacingTaskCanBeReusedByAnotherUser(boolean race) throws Exception {
+        putPptx();
+        when(workers.countAlive(any())).thenReturn(1L);
+        AssistantConversionTask other = runningTask(42L);
+        other.setUserId(USER + 1);
+        other.setStatus("CANCELED");
+        when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(race ? null : other, other);
+        assertThrows(ConversionException.class,
+            () -> service.submitView(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf"));
+        verify(queue, never()).publish(any());
+    }
+
+    @Test
+    void staleResultDoesNotEvenEnterTheWorkspaceOrReportAnotherFailure() {
+        when(tasks.selectOneIgnore(42L)).thenReturn(runningTask(42L));
+        when(tasks.lockForCompletion(42L)).thenReturn(runningTask(42L));
+        assertFalse(service.complete(42L, "expired", "%PDF-old".getBytes(StandardCharsets.UTF_8)).accepted());
+        assertFalse(service.complete(42L, "expired", new byte[0]).accepted());
+        assertFalse(service.rejectOversized(42L, "expired").accepted());
+        verify(workspaceManager, never()).getWorkspace();
+        verify(tasks, never()).markDone(anyLong(), anyString(), anyString(), anyLong());
+        verify(tasks, never()).markFailed(anyLong(), anyString(), anyString(), anyString(), anyBoolean());
     }
 
     @Test
     void completeWritesANewPdfAndNeverTheOriginal() throws Exception {
         putPptx();
         AssistantConversionTask running = runningTask(11L);
-        when(tasks.selectOneIgnore(11L)).thenReturn(running);
+        when(tasks.lockForCompletion(11L)).thenReturn(running);
         when(tasks.markDone(eq(11L), eq("worker-1"), anyString(), anyLong())).thenReturn(1);
 
         byte[] pdf = "%PDF-1.4\nhello".getBytes(StandardCharsets.UTF_8);
@@ -227,7 +265,7 @@ class AssistantConversionServiceUnitTest {
     @Test
     void completeRejectsSomethingThatIsNotPdf() throws Exception {
         putPptx();
-        when(tasks.selectOneIgnore(12L)).thenReturn(runningTask(12L));
+        when(tasks.lockForCompletion(12L)).thenReturn(runningTask(12L));
 
         AssistantConversionService.CompleteResult r = service.complete(12L, "worker-1",
             "not a pdf".getBytes(StandardCharsets.UTF_8));
@@ -238,16 +276,19 @@ class AssistantConversionServiceUnitTest {
     }
 
     @Test
-    void lateWorkerCannotOverwriteAndItsFileIsRemoved() throws Exception {
+    void aLostConditionalWriteRemovesOnlyItsOwnNewFile() throws Exception {
         putPptx();
-        when(tasks.selectOneIgnore(13L)).thenReturn(runningTask(13L));
-        when(tasks.markDone(eq(13L), eq("worker-old"), anyString(), anyLong())).thenReturn(0);
+        Path previous = Files.writeString(sessionDir().resolve("Q4-业务汇报-转PDF.pdf"), "%PDF-old");
+        when(tasks.lockForCompletion(13L)).thenReturn(runningTask(13L));
+        when(tasks.markDone(eq(13L), eq("worker-1"), anyString(), anyLong())).thenReturn(0);
 
-        AssistantConversionService.CompleteResult r = service.complete(13L, "worker-old",
+        AssistantConversionService.CompleteResult r = service.complete(13L, "worker-1",
             "%PDF-1.4\nlate".getBytes(StandardCharsets.UTF_8));
 
         assertFalse(r.accepted());
-        assertFalse(Files.exists(sessionDir().resolve("Q4-业务汇报-转PDF.pdf")));
+        verify(tasks).markDone(eq(13L), eq("worker-1"), eq("Q4-业务汇报-转PDF2.pdf"), anyLong());
+        assertEquals("%PDF-old", Files.readString(previous));
+        assertFalse(Files.exists(sessionDir().resolve("Q4-业务汇报-转PDF2.pdf")));
     }
 
     @Test
@@ -257,7 +298,7 @@ class AssistantConversionServiceUnitTest {
         putPptx();
         Path existing = sessionDir().resolve("Q4-业务汇报-转PDF.pdf");
         Files.writeString(existing, "%PDF-1.4\nfirst", StandardCharsets.UTF_8);
-        when(tasks.selectOneIgnore(14L)).thenReturn(runningTask(14L));
+        when(tasks.lockForCompletion(14L)).thenReturn(runningTask(14L));
         when(tasks.markDone(eq(14L), eq("worker-1"), anyString(), anyLong())).thenReturn(1);
 
         AssistantConversionService.CompleteResult r = service.complete(14L, "worker-1",
@@ -322,8 +363,7 @@ class AssistantConversionServiceUnitTest {
         putPptx();
         Files.writeString(sessionDir().resolve("Q4-业务汇报-转PDF.pdf"), "%PDF-1.4\nok", StandardCharsets.UTF_8);
         when(workers.countAlive(any())).thenReturn(1L);
-        AssistantConversionTask done = new AssistantConversionTask();
-        done.setId(15L);
+        AssistantConversionTask done = runningTask(15L);
         done.setStatus(AssistantConversionTask.STATUS_DONE);
         done.setResultPath("Q4-业务汇报-转PDF.pdf");
         when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(done);
@@ -332,7 +372,7 @@ class AssistantConversionServiceUnitTest {
 
         assertTrue(r.reused());
         assertEquals(AssistantConversionTask.STATUS_DONE, r.task().getStatus());
-        verify(tasks, never()).reopenDone(anyString(), anyLong());
+        verify(tasks, never()).reopenDone(anyString(), anyLong(), any(int.class));
         verify(queue, never()).publish(any());
     }
 
@@ -340,19 +380,18 @@ class AssistantConversionServiceUnitTest {
     void doneTaskWhoseResultFileVanishedIsRequeued() throws Exception {
         putPptx();
         when(workers.countAlive(any())).thenReturn(1L);
-        AssistantConversionTask done = new AssistantConversionTask();
-        done.setId(16L);
+        AssistantConversionTask done = runningTask(16L);
         done.setStatus(AssistantConversionTask.STATUS_DONE);
         done.setResultPath("Q4-业务汇报-转PDF.pdf");
         when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(done);
-        when(tasks.reopenDone(TENANT, 16L)).thenReturn(1);
+        when(tasks.reopenDone(TENANT, 16L, 3)).thenReturn(1);
 
         AssistantConversionService.SubmitResult r = service.submit(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf");
 
         assertTrue(r.reused());
         assertEquals(AssistantConversionTask.STATUS_QUEUED, r.task().getStatus());
         assertNull(r.task().getResultPath());
-        verify(tasks).reopenDone(TENANT, 16L);
+        verify(tasks).reopenDone(TENANT, 16L, 3);
         verify(queue).publish(any());
     }
 
@@ -387,18 +426,18 @@ class AssistantConversionServiceUnitTest {
         when(tasks.markFailed(eq(31L), eq("worker-1"), eq("TOO_BIG"), anyString(), eq(true))).thenReturn("FAILED");
         assertEquals(AssistantConversionTask.STATUS_FAILED, service.rejectOversized(31L, "worker-1").status());
 
-        when(tasks.selectOneIgnore(32L)).thenReturn(runningTask(32L));
+        when(tasks.lockForCompletion(32L)).thenReturn(runningTask(32L));
         when(tasks.markFailed(eq(32L), eq("worker-1"), eq("OUTPUT_INVALID"), anyString(), eq(true))).thenReturn("FAILED");
         assertEquals(AssistantConversionTask.STATUS_FAILED,
             service.complete(32L, "worker-1", "not a pdf".getBytes(StandardCharsets.UTF_8)).status());
 
-        when(tasks.selectOneIgnore(33L)).thenReturn(runningTask(33L));
+        when(tasks.lockForCompletion(33L)).thenReturn(runningTask(33L));
         when(tasks.markFailed(eq(33L), eq("worker-1"), eq("EMPTY"), anyString(), eq(true))).thenReturn("FAILED");
         assertEquals(AssistantConversionTask.STATUS_FAILED, service.complete(33L, "worker-1", new byte[0]).status());
 
         AssistantConversionTask wrongTarget = runningTask(34L);
         wrongTarget.setTargetFormat("docx");
-        when(tasks.selectOneIgnore(34L)).thenReturn(wrongTarget);
+        when(tasks.lockForCompletion(34L)).thenReturn(wrongTarget);
         when(tasks.markFailed(eq(34L), eq("worker-1"), eq("TARGET"), anyString(), eq(true))).thenReturn("FAILED");
         assertEquals(AssistantConversionTask.STATUS_FAILED, service.complete(34L, "worker-1",
             "%PDF-1.4\nx".getBytes(StandardCharsets.UTF_8)).status());
@@ -410,7 +449,7 @@ class AssistantConversionServiceUnitTest {
     @Test
     void aResultTooBigForTheSessionFolderIsRefusedBeforeItIsStoredAndNotRetried() throws Exception {
         putPptx();
-        when(tasks.selectOneIgnore(35L)).thenReturn(runningTask(35L));
+        when(tasks.lockForCompletion(35L)).thenReturn(runningTask(35L));
         when(tasks.markFailed(eq(35L), eq("worker-1"), eq("TOO_BIG"), contains("10 MB"), eq(true))).thenReturn("FAILED");
         byte[] elevenMb = new byte[11 * 1024 * 1024];
         System.arraycopy("%PDF-1.4\n".getBytes(StandardCharsets.UTF_8), 0, elevenMb, 0, 8);
@@ -473,7 +512,7 @@ class AssistantConversionServiceUnitTest {
 
     @Test
     void rejectedCompletionReportsTheStatusTheTaskReallyWentTo() {
-        when(tasks.selectOneIgnore(17L)).thenReturn(runningTask(17L));
+        when(tasks.lockForCompletion(17L)).thenReturn(runningTask(17L));
         when(tasks.markFailed(eq(17L), eq("worker-1"), eq("OUTPUT_INVALID"), anyString(), anyBoolean())).thenReturn("QUEUED");
 
         AssistantConversionService.CompleteResult r = service.complete(17L, "worker-1",
@@ -486,7 +525,7 @@ class AssistantConversionServiceUnitTest {
 
     @Test
     void rejectedCompletionFromAWorkerWhoNoLongerHoldsTheTaskReportsItsCurrentStatus() {
-        when(tasks.selectOneIgnore(18L)).thenReturn(runningTask(18L));
+        when(tasks.lockForCompletion(18L)).thenReturn(runningTask(18L));
         // 一行都没改到（这个工人已经不是租约主人）：回任务此刻的状态，不谎报 FAILED
         when(tasks.markFailed(eq(18L), eq("worker-old"), anyString(), anyString(), anyBoolean())).thenReturn(null);
 
@@ -533,7 +572,7 @@ class AssistantConversionServiceUnitTest {
         String longVersion = "v".repeat(80);
         String longMessage = "转".repeat(600);
 
-        service.heartbeat("worker-1", "BUSY", null, 100, 12, 3, longVersion, longMessage);
+        service.heartbeat("worker-1", "BUSY", null, 100, 12, 3, longVersion, longMessage, null);
 
         ArgumentCaptor<AssistantConversionWorker> saved = ArgumentCaptor.forClass(AssistantConversionWorker.class);
         verify(workers).upsert(saved.capture());
@@ -549,7 +588,7 @@ class AssistantConversionServiceUnitTest {
         assertEquals("WORKER", e.code());
         assertTrue(e.getMessage().contains("128"), "话里要说清上限是多少：" + e.getMessage());
         ConversionException beat = assertThrows(ConversionException.class,
-            () -> service.heartbeat("w".repeat(129), "IDLE", null, 0, 0, 0, "1", null));
+            () -> service.heartbeat("w".repeat(129), "IDLE", null, 0, 0, 0, "1", null, null));
         assertEquals("WORKER", beat.code());
         verify(workers, never()).upsert(any());
     }

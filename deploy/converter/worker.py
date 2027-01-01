@@ -31,7 +31,7 @@ import requests
 BACKEND = os.environ.get("BACKEND_URL", "http://backend:8080").rstrip("/")
 TOKEN = os.environ.get("SMARTDOCK_CONVERTER_TOKEN", "").strip()
 WORKER_ID = os.environ.get("CONVERTER_WORKER_ID", "").strip() or socket.gethostname()
-VERSION = "smartdock-converter/1.0"
+VERSION = "smartdock-converter/1.1"
 JOBS_PER_LIFE = int(os.environ.get("CONVERTER_JOBS_PER_LIFE", "20"))
 MAX_SOURCE = 50 * 1024 * 1024
 MAX_OUTPUT = 200 * 1024 * 1024
@@ -54,7 +54,7 @@ PATHS = {
 
 HEADERS = {"X-Converter-Token": TOKEN}
 
-_state = {"status": "IDLE", "task": None, "done": 0, "message": ""}
+_state = {"status": "IDLE", "task": None, "leaseId": None, "done": 0, "message": ""}
 _stop = threading.Event()
 
 
@@ -94,15 +94,18 @@ def cpu_percent():
 
 def heartbeat_payload():
     """每 10 秒发给后端的一包：后端拿它判断工人在线、给手上的任务续租。"""
+    # 心跳与主循环并发，任务号和本次认领编号必须取自同一份状态。
+    state = _state.copy()
     return {
         "workerId": WORKER_ID,
-        "status": _state["status"],
-        "currentTaskId": _state["task"],
+        "status": state["status"],
+        "currentTaskId": state["task"],
+        "leaseId": state["leaseId"],
         "memUsedMb": rss_mb(),
         "cpuPercent": cpu_percent(),
-        "doneToday": _state["done"],
+        "doneToday": state["done"],
         "version": VERSION,
-        "message": _state["message"][:500],
+        "message": state["message"][:500],
     }
 
 
@@ -119,7 +122,7 @@ def heartbeat_loop():
 def claim():
     try:
         r = requests.get(BACKEND + PATHS["claim"],
-                         params={"workerId": WORKER_ID, "wait": 25},
+                         params={"workerId": WORKER_ID, "wait": 25, "leaseAware": "true"},
                          headers=HEADERS, timeout=CLAIM_TIMEOUT)
         if r.status_code == 401:
             log("令牌不对或后端没有配置转换令牌，退出（检查 SMARTDOCK_CONVERTER_TOKEN）")
@@ -160,9 +163,17 @@ def check_source(name, path):
             raise ValueError("这个 PPTX 打不开（不是有效的 PPTX）") from e
 
 
-def download_source(task_id, dest):
+def _task_params(lease_id):
+    # 先升级工人时，旧后端还没有返回 leaseId，保持原查询参数。
+    params = {"workerId": WORKER_ID}
+    if lease_id:
+        params["leaseId"] = lease_id
+    return params
+
+
+def download_source(task_id, dest, lease_id=None):
     url = BACKEND + PATHS["source"] % task_id
-    with requests.get(url, params={"workerId": WORKER_ID}, headers=HEADERS,
+    with requests.get(url, params=_task_params(lease_id), headers=HEADERS,
                       stream=True, timeout=60) as r:
         r.raise_for_status()
         written = 0
@@ -237,20 +248,20 @@ def convert(src, outdir):
     return out
 
 
-def report_fail(task_id, code, message):
+def report_fail(task_id, code, message, lease_id=None):
     try:
         requests.post(BACKEND + PATHS["fail"] % task_id,
-                      json={"workerId": WORKER_ID, "code": code, "message": message[:1000]},
+                      json={"workerId": WORKER_ID, "leaseId": lease_id, "code": code, "message": message[:1000]},
                       headers=HEADERS, timeout=15)
     except requests.RequestException as e:
         log(f"回报失败也失败（租约到期会重排）：{e}")
 
 
-def report_done(task_id, pdf_path):
+def report_done(task_id, pdf_path, lease_id=None):
     name = os.path.basename(pdf_path)
     with open(pdf_path, "rb") as f:
         r = requests.post(BACKEND + PATHS["complete"] % task_id,
-                          params={"workerId": WORKER_ID},
+                          params=_task_params(lease_id),
                           files={"file": (name, f, "application/pdf")},
                           headers=HEADERS, timeout=180)
     r.raise_for_status()
@@ -259,7 +270,8 @@ def report_done(task_id, pdf_path):
 
 def process(task):
     task_id = task["taskId"]
-    _state.update(status="BUSY", task=task_id, message=task.get("sourceName", ""))
+    lease_id = task.get("leaseId")
+    _state.update(status="BUSY", task=task_id, leaseId=lease_id, message=task.get("sourceName", ""))
     work = tempfile.mkdtemp(prefix="conv-", dir=TMP_DIR)
     try:
         # 只取文件名：任务单里的名字带路径也写不进临时目录外面
@@ -269,22 +281,22 @@ def process(task):
         if int(task.get("sourceBytes") or 0) > MAX_SOURCE:
             raise ValueError("文件太大：上限 50 MB")
         src = os.path.join(work, name)
-        got = download_source(task_id, src)
+        got = download_source(task_id, src, lease_id)
         if got != task.get("sourceBytes"):
             raise ValueError("下载字节数与任务单不一致（可能文件被改过），已放弃")
         check_source(task.get("sourceName", ""), src)
         pdf = convert(src, work)
-        status = report_done(task_id, pdf)
+        status = report_done(task_id, pdf, lease_id)
         _state["done"] += 1
         log(f"完成 {task_id} -> {status}（{os.path.getsize(pdf)} 字节）")
     except ValueError as e:
         log(f"失败 {task_id}：{e}")
-        report_fail(task_id, "CONVERT", str(e))
+        report_fail(task_id, "CONVERT", str(e), lease_id)
     except requests.RequestException as e:
         log(f"交回失败 {task_id}（租约到期会重排）：{e}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-        _state.update(status="IDLE", task=None, message="")
+        _state.update(status="IDLE", task=None, leaseId=None, message="")
 
 
 def work_loop():

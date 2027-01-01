@@ -198,6 +198,18 @@ class ProtocolGuardTests(unittest.TestCase):
                 _method, _url, kwargs = self.sent(key)
                 self.assertEqual(kwargs["params"].get("workerId"), "worker-test")
 
+    def test_claim_negotiates_lease_ids_and_download_and_upload_send_them(self):
+        worker.claim()
+        self.assertIn('value = "leaseAware"', self.by_key[("GET", worker.PATHS["claim"])])
+        self.assertEqual(self.sent("claim")[2]["params"].get("leaseAware"), "true")
+        pdf = Path(self._tmp.name, "out.pdf")
+        pdf.write_bytes(b"%PDF-ok")
+        worker.download_source(7, str(Path(self._tmp.name, "in.ppt")), "123")
+        worker.report_done(7, str(pdf), "123")
+        for key in ("source", "complete"):
+            self.assertIn('value = "leaseId"', self.by_key[(METHODS[key], worker.PATHS[key])])
+            self.assertEqual(self.sent(key)[2]["params"]["leaseId"], "123")
+
     def test_complete_is_multipart_and_the_part_name_matches(self):
         pdf = Path(self._tmp.name, "out.pdf")
         pdf.write_bytes(b"%PDF-1.4\nhi")

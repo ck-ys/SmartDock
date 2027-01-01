@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -148,13 +149,17 @@ public class AssistantConversionService {
     public record SubmitResult(AssistantConversionTask task, boolean reused, String message) {
     }
 
-    public SubmitResult submit(String tenantId, Long userId, String threadId, String rawPath, String targetFormat) {
+    private void checkAccepting() {
         if (!enabled) {
             throw new ConversionException("DISABLED", "当前环境未启用文档转换，可下载原文件");
         }
         if (isPaused()) {
             throw new ConversionException("PAUSED", "管理员暂停了文档转换，稍后再试");
         }
+    }
+
+    public SubmitResult submit(String tenantId, Long userId, String threadId, String rawPath, String targetFormat) {
+        checkAccepting();
         String target = targetFormat == null || targetFormat.isBlank()
             ? TARGET_PDF : targetFormat.trim().toLowerCase(Locale.ROOT);
         if (!TARGET_PDF.equals(target)) {
@@ -203,29 +208,27 @@ public class AssistantConversionService {
             throw new ConversionException("TOO_BIG", "文件太大：转换上限 50 MB，这份有 "
                 + ((size + (1L << 20) - 1) >> 20) + " MB");
         }
-        if (!hasAliveWorker()) {
-            throw new ConversionException("NO_WORKER", "现在没有可用的转换工人，请稍后再试");
-        }
-
         String idem = idempotencyKey(tenantId, threadId, path, target);
         AssistantConversionTask existing = taskMapper.selectByIdempotency(tenantId, idem);
         if (existing != null) {
-            if (AssistantConversionTask.STATUS_FAILED.equals(existing.getStatus())) {
-                // 用户又问了一次 = 明确要重试（次数清零，同一张单子）
-                taskMapper.retry(tenantId, userId, existing.getId());
-                existing.setStatus(AssistantConversionTask.STATUS_QUEUED);
-                existing.setErrorCode(null);
-                existing.setErrorMessage(null);
-                publishAfterSubmit(existing);
-                return new SubmitResult(existing, true, "上次没成功，这次重新排队了");
+            requireOwner(existing, tenantId, userId);
+            // 打开预览和工具下单走同一入口。结束状态只读，工人离线也能看上次的结果。
+            if (retryable(existing)) {
+                return reused(existing);
             }
+        }
+        if (!hasAliveWorker()) {
+            throw new ConversionException("NO_WORKER", "现在没有可用的转换工人，请稍后再试");
+        }
+        if (existing != null) {
             if (AssistantConversionTask.STATUS_DONE.equals(existing.getStatus())
                 && !resultFileExists(store, existing.getResultPath())) {
                 // 单子说做完了，但结果文件已经不在（容器重建 / 清理把会话文件夹抹了）：
                 // 同一张单子放回排队重转，不能把一个 404 的路径交给前端
-                if (taskMapper.reopenDone(tenantId, existing.getId()) > 0) {
+                if (taskMapper.reopenDone(tenantId, existing.getId(), maxAttempts) > 0) {
                     existing.setStatus(AssistantConversionTask.STATUS_QUEUED);
                     existing.setAttempts(0);
+                    existing.setMaxAttempts(maxAttempts);
                     existing.setResultPath(null);
                     existing.setResultBytes(null);
                     existing.setErrorCode(null);
@@ -234,7 +237,7 @@ public class AssistantConversionService {
                     return new SubmitResult(existing, true, "上次转出来的文件已经不在了，这次重新转一遍");
                 }
             }
-            return new SubmitResult(existing, true, "这件已经在转换队列里了，不用重复下单");
+            return reused(existing);
         }
 
         AssistantConversionTask task = new AssistantConversionTask();
@@ -256,7 +259,8 @@ public class AssistantConversionService {
             // 先按幂等键认领主的单子；没有的话再判暂停——被暂停挡下要说 PAUSED，不能说成「下单失败」。
             AssistantConversionTask winner = taskMapper.selectByIdempotency(tenantId, idem);
             if (winner != null) {
-                return new SubmitResult(winner, true, "这件已经在转换队列里了，不用重复下单");
+                requireOwner(winner, tenantId, userId);
+                return reused(winner);
             }
             if (isPaused()) {
                 throw new ConversionException("PAUSED", "管理员暂停了文档转换，稍后再试");
@@ -266,6 +270,23 @@ public class AssistantConversionService {
         AssistantConversionTask saved = taskMapper.selectOneIgnore(task.getId());
         publishAfterSubmit(saved);
         return new SubmitResult(saved, false, "已排队，原件只读，完成后会出现在「本会话文件」");
+    }
+
+    private static void requireOwner(AssistantConversionTask task, String tenantId, Long userId) {
+        if (tenantId == null || tenantId.isBlank() || !tenantId.equals(task.getTenantId())
+            || userId == null || !userId.equals(task.getUserId())) {
+            throw new ConversionException("NOT_FOUND", "没有这件转换任务");
+        }
+    }
+
+    private static boolean retryable(AssistantConversionTask task) {
+        return AssistantConversionTask.STATUS_FAILED.equals(task.getStatus())
+            || AssistantConversionTask.STATUS_CANCELED.equals(task.getStatus());
+    }
+
+    private static SubmitResult reused(AssistantConversionTask task) {
+        String message = retryable(task) ? statusText(task.getStatus()) : "这件已经在转换队列里了，不用重复下单";
+        return new SubmitResult(task, true, message);
     }
 
     /**
@@ -303,7 +324,22 @@ public class AssistantConversionService {
     // ------------------------------------------------------------------ 工人协议
 
     public record ClaimResult(Long taskId, String tenantId, String threadId, String sourcePath,
-                              String sourceName, long sourceBytes, String targetFormat, int attempt) {
+                              String sourceName, long sourceBytes, String targetFormat, int attempt, String leaseId) {
+    }
+
+    /**
+     * 同一工人可以再次认领同一任务，管理员也能重置尝试次数。每次认领单独编号，
+     * 与工人标识一起放进原有的 128 位列。旧版已发出的租约仅能以原工人标识交回。
+     */
+    public static String leaseOwner(String workerId, String leaseId) {
+        requireWorkerId(workerId);
+        if (leaseId == null && !workerId.startsWith("lease:")) {
+            return workerId;
+        }
+        if (leaseId == null || !leaseId.matches("[0-9]{1,19}")) {
+            throw new ConversionException("LEASE", "缺少有效的认领编号");
+        }
+        return "lease:" + DigestUtil.sha256Hex(leaseId + ":" + workerId);
     }
 
     /** 长轮询里的「在门铃上等一会儿」；数据库补扫是兜底，所以等不到也会继续查库。 */
@@ -313,21 +349,25 @@ public class AssistantConversionService {
 
     /** 认领一件；没有就返回 null（调用方自己决定等多久） */
     public ClaimResult claim(String workerId) {
-        requireWorkerId(workerId);
+        String leaseId = Long.toString(IdWorker.getId());
         LocalDateTime now = LocalDateTime.now();
-        AssistantConversionTask task = taskMapper.claimNext(now, workerId, now.plusSeconds(leaseSeconds));
+        AssistantConversionTask task = taskMapper.claimNext(now, leaseOwner(workerId, leaseId), now.plusSeconds(leaseSeconds));
         if (task == null) {
             return null;
         }
         return new ClaimResult(task.getId(), task.getTenantId(), task.getThreadId(), task.getSourcePath(),
             task.getSourceName(), task.getSourceBytes(), task.getTargetFormat(),
-            task.getAttempts() == null ? 1 : task.getAttempts());
+            task.getAttempts() == null ? 1 : task.getAttempts(), leaseId);
     }
 
-    /** 心跳：顺带给手上的任务续租（没带任务号就只更新工人行） */
+    /** 心跳：旧尝试既不能续租，也不能把工人当前任务改回旧任务。 */
     public void heartbeat(String workerId, String status, Long currentTaskId, Integer memUsedMb,
-                          Integer cpuPercent, Integer doneToday, String version, String message) {
+                          Integer cpuPercent, Integer doneToday, String version, String message, String leaseId) {
         requireWorkerId(workerId);
+        if (currentTaskId != null && taskMapper.renewLease(currentTaskId, leaseOwner(workerId, leaseId),
+            LocalDateTime.now().plusSeconds(leaseSeconds)) == 0) {
+            return;
+        }
         AssistantConversionWorker w = new AssistantConversionWorker();
         w.setWorkerId(workerId);
         w.setStatus(AssistantConversionWorker.STATUS_BUSY.equals(status)
@@ -341,12 +381,9 @@ public class AssistantConversionService {
         w.setMessage(message == null ? null : clip(message, 500));
         w.setStartedAt(LocalDateTime.now());
         workerMapper.upsert(w);
-        if (currentTaskId != null) {
-            taskMapper.renewLease(currentTaskId, workerId, LocalDateTime.now().plusSeconds(leaseSeconds));
-        }
     }
 
-    /** 工人标识是 worker_id 主键列、也是 lease_owner，两列都是 128 位：超长的直接拒，别等进数据库才报错 */
+    /** worker_id 主键列是 128 位，超长的直接拒，别等进数据库才报错。 */
     private static void requireWorkerId(String workerId) {
         if (workerId == null || workerId.isBlank()) {
             throw new ConversionException("WORKER", "缺少工人标识");
@@ -356,11 +393,15 @@ public class AssistantConversionService {
         }
     }
 
+    private static boolean ownsLease(AssistantConversionTask task, String owner) {
+        return AssistantConversionTask.STATUS_RUNNING.equals(task.getStatus())
+            && owner != null && owner.equals(task.getLeaseOwner());
+    }
+
     /** 原文件只读：工人拿它去转换（路径已经过会话归属校验；只许当前租约主人取） */
-    public Path sourceOf(Long taskId, String workerId) {
+    public Path sourceOf(Long taskId, String owner) {
         AssistantConversionTask task = requireTask(taskId);
-        if (!AssistantConversionTask.STATUS_RUNNING.equals(task.getStatus())
-            || workerId == null || !workerId.equals(task.getLeaseOwner())) {
+        if (!ownsLease(task, owner)) {
             throw new ConversionException("NOT_OWNER", "这件任务不在你手上");
         }
         WorkspaceStore store = storeFor(task.getTenantId(), task.getUserId(), task.getThreadId());
@@ -374,37 +415,42 @@ public class AssistantConversionService {
     public record CompleteResult(boolean accepted, String status) {
     }
 
-    /**
-     * 工人交回 PDF。校验魔数（%PDF-），另存为新文件；owner 双条件写不进去 = 迟到工人，不覆盖。
-     */
-    public CompleteResult complete(Long taskId, String workerId, byte[] data) {
-        AssistantConversionTask task = requireTask(taskId);
+    /** 从核对租约到写文件、标完成一直持有任务行锁，避免旧回传与下一次认领交错写同名文件。 */
+    @Transactional(rollbackFor = Exception.class)
+    public CompleteResult complete(Long taskId, String owner, byte[] data) {
+        AssistantConversionTask task = taskMapper.lockForCompletion(taskId);
+        if (task == null) {
+            throw new ConversionException("NOT_FOUND", "没有这件转换任务");
+        }
+        if (!ownsLease(task, owner)) {
+            return new CompleteResult(false, task.getStatus());
+        }
         if (!TARGET_PDF.equals(task.getTargetFormat())) {
-            return rejected(task, workerId, "TARGET", "这一期只支持 PDF");
+            return rejected(task, owner, "TARGET", "这一期只支持 PDF");
         }
         if (data == null || data.length == 0) {
-            return rejected(task, workerId, "EMPTY", "转换出来是空文件，原件没有改动");
+            return rejected(task, owner, "EMPTY", "转换出来是空文件，原件没有改动");
         }
         WorkspaceStore store = storeFor(task.getTenantId(), task.getUserId(), task.getThreadId());
         long limit = resultLimit(store);
         if (data.length > limit) {
-            return rejected(task, workerId, "TOO_BIG", tooBig(limit));
+            return rejected(task, owner, "TOO_BIG", tooBig(limit));
         }
         if (!looksLikePdf(data)) {
-            return rejected(task, workerId, "OUTPUT_INVALID", "工人交回的不是 PDF，已拒绝");
+            return rejected(task, owner, "OUTPUT_INVALID", "工人交回的不是 PDF，已拒绝");
         }
 
         String resultPath = uniqueResultPath(store, task.getSourcePath());
         try {
             store.createBytes(resultPath, data);
         } catch (WorkspaceFileException e) {
-            return rejected(task, workerId, "SAVE", "结果存不进会话文件夹：" + e.getMessage());
+            return rejected(task, owner, "SAVE", "结果存不进会话文件夹：" + e.getMessage());
         }
-        int rows = taskMapper.markDone(taskId, workerId, resultPath, (long) data.length);
+        int rows = taskMapper.markDone(taskId, owner, resultPath, (long) data.length);
         if (rows == 0) {
-            // 被换主的迟到工人：刚写的这份是孤儿，删掉（名字是唯一挑的，不会误删别人的文件）
+            // 条件更新未命中时，只清理本次在锁内新建的文件。
             deleteQuietly(store, resultPath);
-            log.warn("转换结果迟到，任务已被换主或结束，丢弃结果 task={} worker={}", taskId, workerId);
+            log.warn("转换结果未被接受，丢弃结果 task={}", taskId);
             return new CompleteResult(false, AssistantConversionTask.STATUS_RUNNING);
         }
         return new CompleteResult(true, AssistantConversionTask.STATUS_DONE);
@@ -431,9 +477,12 @@ public class AssistantConversionService {
     }
 
     /** 声明的大小就超限的交回：不读内容，直接按 TOO_BIG 回记（与 {@link #complete} 同一句人话、同一个回法） */
-    public CompleteResult rejectOversized(Long taskId, String workerId) {
+    public CompleteResult rejectOversized(Long taskId, String owner) {
         AssistantConversionTask task = requireTask(taskId);
-        return rejected(task, workerId, "TOO_BIG",
+        if (!ownsLease(task, owner)) {
+            return new CompleteResult(false, task.getStatus());
+        }
+        return rejected(task, owner, "TOO_BIG",
             tooBig(resultLimit(storeFor(task.getTenantId(), task.getUserId(), task.getThreadId()))));
     }
 
@@ -445,16 +494,16 @@ public class AssistantConversionService {
      *
      * <p>例外是 {@link #FINAL_CODES} 里的几种：重试也不会变好，直接 FAILED，不占后面几次。</p>
      */
-    private CompleteResult rejected(AssistantConversionTask task, String workerId, String code, String message) {
-        String status = fail(task.getId(), workerId, code, message);
+    private CompleteResult rejected(AssistantConversionTask task, String owner, String code, String message) {
+        String status = fail(task.getId(), owner, code, message);
         return new CompleteResult(false,
             status.isEmpty() ? Objects.requireNonNullElse(task.getStatus(), AssistantConversionTask.STATUS_RUNNING) : status);
     }
 
     /** 失败上报（工人调，或上面几种不合格的交回）。返回库里实际变成的状态；空串 = 这条不是当前租约主人的活 */
-    public String fail(Long taskId, String workerId, String code, String message) {
+    public String fail(Long taskId, String owner, String code, String message) {
         String normalized = code == null || code.isBlank() ? "FAILED" : clip(code, 32);
-        String status = taskMapper.markFailed(taskId, workerId, normalized,
+        String status = taskMapper.markFailed(taskId, owner, normalized,
             clip(message == null || message.isBlank() ? "转换失败，原件没有改动" : message, 1000),
             FINAL_CODES.contains(normalized));
         return status == null ? "" : status;
@@ -466,6 +515,23 @@ public class AssistantConversionService {
                          String targetFormat, String status, String statusText, String resultPath,
                          Long resultBytes, Long durationMs, String errorCode, String errorMessage,
                          int attempts, int maxAttempts, Long createTime, Long startedAt, Long finishedAt) {
+    }
+
+    /** 单文件预览按下单时的同一个键查询，不受会话最近 50 件的限制。 */
+    public List<TaskVo> listForPreview(String tenantId, Long userId, String threadId, String rawPath) {
+        String path;
+        try {
+            path = WorkspacePaths.normalizeReadPath(rawPath);
+        } catch (WorkspaceFileException e) {
+            throw new ConversionException("PATH", e.getMessage());
+        }
+        AssistantConversionTask task = taskMapper.selectByIdempotency(tenantId,
+            idempotencyKey(tenantId, threadId, path, TARGET_PDF));
+        if (task == null || !threadId.equals(task.getThreadId()) || !path.equals(task.getSourcePath())) {
+            return List.of();
+        }
+        requireOwner(task, tenantId, userId);
+        return List.of(toVo(task));
     }
 
     public List<TaskVo> listThread(String tenantId, Long userId, String threadId) {
@@ -493,10 +559,15 @@ public class AssistantConversionService {
     }
 
     public void retryOwn(String tenantId, Long userId, Long id) {
-        if (taskMapper.retry(tenantId, userId, id) == 0) {
-            throw new ConversionException("NOT_FAILED", "只有失败的任务能重试");
+        AssistantConversionTask task = requireTask(id);
+        requireOwner(task, tenantId, userId);
+        checkAccepting();
+        SubagentReadOnlyGuard.assertWritable(tenantId, task.getThreadId());
+        storeFor(tenantId, userId, task.getThreadId()); // 会话异主、项目已归档时不能重新排队
+        // 即使新一轮又很快失败，也不能让读到旧状态的另一次点击重新入队。
+        if (!retryable(task) || taskMapper.retry(tenantId, userId, id, maxAttempts, task.getUpdateTime()) == 0) {
+            throw new ConversionException("NOT_FAILED", "只有失败或已取消的任务能重试");
         }
-        AssistantConversionTask task = taskMapper.selectOneIgnore(id);
         publishAfterSubmit(task);
     }
 
@@ -566,7 +637,7 @@ public class AssistantConversionService {
 
     public void adminRetry(Long id) {
         AssistantConversionTask task = requireTask(id);
-        if (taskMapper.retry(task.getTenantId(), null, id) == 0) {
+        if (taskMapper.retryAdmin(task.getTenantId(), id, maxAttempts) == 0) {
             throw new ConversionException("NOT_FAILED", "只有失败的任务能重试");
         }
         publishAfterSubmit(taskMapper.selectOneIgnore(id));

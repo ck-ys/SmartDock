@@ -6,9 +6,12 @@
  */
 import request from '@/utils/request';
 
+/** 超出 JS 安全整数范围的任务号由后端按字符串返回。 */
+export type ConversionTaskId = string | number;
+
 export interface ConversionTaskVo {
-  id: number;
-  userId: number | null;
+  id: ConversionTaskId;
+  userId: string | number | null;
   sourcePath: string;
   sourceName: string;
   sourceBytes: number;
@@ -30,7 +33,7 @@ export interface ConversionTaskVo {
 export interface ConversionWorkerVo {
   workerId: string;
   status: 'IDLE' | 'BUSY';
-  currentTaskId: number | null;
+  currentTaskId: ConversionTaskId | null;
   memUsedMb: number | null;
   cpuPercent: number | null;
   doneToday: number;
@@ -59,11 +62,12 @@ export interface ConversionAdminVo {
   tasks: ConversionTaskVo[];
 }
 
-export function listConversionTasks(threadId: string): Promise<ConversionTaskVo[]> {
+/** 文件清单取最近的会话任务，单个预览以原路径定位更早的任务。 */
+export function listConversionTasks(threadId: string, path?: string): Promise<ConversionTaskVo[]> {
   return request({
     url: '/assistant/conversion/tasks',
     method: 'get',
-    params: { threadId },
+    params: { threadId, path },
     custom: { silent: true }
   }).then((r: any) => (r?.data ?? []) as ConversionTaskVo[]);
 }
@@ -87,11 +91,11 @@ export function submitConversion(threadId: string, path: string, target = 'pdf')
   }).then((r: any) => r?.data as ConversionSubmitVo);
 }
 
-export function cancelConversion(id: number): Promise<void> {
+export function cancelConversion(id: ConversionTaskId): Promise<void> {
   return request({ url: `/assistant/conversion/${id}/cancel`, method: 'post' }).then(() => undefined);
 }
 
-export function retryConversion(id: number): Promise<void> {
+export function retryConversion(id: ConversionTaskId): Promise<void> {
   return request({ url: `/assistant/conversion/${id}/retry`, method: 'post' }).then(() => undefined);
 }
 
@@ -112,10 +116,10 @@ export function setConversionPaused(paused: boolean): Promise<void> {
   }).then(() => undefined);
 }
 
-export function adminRetryConversion(id: number): Promise<void> {
+export function adminRetryConversion(id: ConversionTaskId): Promise<void> {
   return request({ url: `/assistant/conversion/admin/${id}/retry`, method: 'post' }).then(() => undefined);
 }
 
-export function adminCancelConversion(id: number): Promise<void> {
+export function adminCancelConversion(id: ConversionTaskId): Promise<void> {
   return request({ url: `/assistant/conversion/admin/${id}/cancel`, method: 'post' }).then(() => undefined);
 }
