@@ -63,11 +63,13 @@ export const addUser = (data: UserForm) => {
 /**
  * 修改用户
  */
-export const updateUser = (data: UserForm) => {
+export const updateUser = (form: UserForm) => {
+  // 表单会合入详情。普通编辑只提交可编辑字段，避免回传密码、首次改密标记和只读信息。
+  const { userId, userName, nickName, deptId, phonenumber, email, sex, userLevel, status, remark, postIds, roleIds } = form;
   return request({
     url: '/system/user',
     method: 'put',
-    data: data
+    data: { userId, userName, nickName, deptId, phonenumber, email, sex, userLevel, status, remark, postIds, roleIds }
   });
 };
 
