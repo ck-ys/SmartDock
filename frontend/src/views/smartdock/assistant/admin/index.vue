@@ -926,7 +926,7 @@
                 <span class="cell-note">
                   {{
                     allowSwitchOn
-                      ? '已允许（默认开）：成员在聊天输入条可换模型，换之前就能看到单价'
+                      ? '已允许（默认开）：成员在聊天输入条可换模型'
                       : '未允许：所有用户固定用上面的助手默认模型'
                   }}
                 </span>
@@ -940,7 +940,7 @@
                   <span>用户能换哪些模型（勾选=白名单；一个不勾=全部可换）</span>
                   <el-button link type="primary" size="small" @click="gotoPricePage">去「AI 模型与钥匙」页补价格 →</el-button>
                 </div>
-                <div class="scope-tip">新加的模型会自动出现在这里并默认打勾；配好价格后成员马上能选。</div>
+                <div class="scope-tip">新加的模型如果已经配好价格，会自动出现在这里并默认打勾；后来才补价格的，在表里勾一下即可。</div>
                 <el-table
                   :data="scopeGroupedRows"
                   size="small"
@@ -961,7 +961,7 @@
                       <el-checkbox
                         v-else
                         :model-value="scopeChecked.has(String(row.configId))"
-                        :disabled="scopeSaving || (!scopeSelectable(row) && !scopeChecked.has(String(row.configId)))"
+                        :disabled="scopeSaving || !modelForm.assistantDefaultConfigId || (!scopeSelectable(row) && !scopeChecked.has(String(row.configId)))"
                         @change="(v: boolean | string | number) => toggleScope(String(row.configId), v === true)"
                       />
                     </template>
@@ -997,7 +997,7 @@
                       <template v-if="!row.__group">
                         <el-tag v-if="scopeSelectable(row)" size="small" type="success" effect="plain">可选</el-tag>
                         <el-tooltip v-else :content="scopeBlockReason(row)" placement="top">
-                          <el-tag size="small" type="warning" effect="plain">{{ scopeBlockLabel(row) }}</el-tag>
+                          <el-tag size="small" :type="scopeLegacyChecked(row) ? 'danger' : 'warning'" effect="plain">{{ scopeBlockLabel(row) }}</el-tag>
                         </el-tooltip>
                         <div class="scope-cell-sub">
                           {{ scopeSelectable(row) ? scopeSelectableSub(row) : scopeBlockShort(row) }}
@@ -2775,9 +2775,11 @@ function scopeSpanMethod({ row, columnIndex }: { row: ScopeRow; columnIndex: num
   return undefined;
 }
 
-/** 组头行样式钩子：压掉悬停高亮（管理表语义=分组标题不是可交互行） */
+/** 组头行样式钩子：压掉悬停高亮（管理表语义=分组标题不是可交互行）；
+ *  已勾但当前不可选的存量旧项标红，提示管理员可取消清理（2027-01-01 审查回修） */
 function scopeRowClass({ row }: { row: ScopeRow }): string {
-  return row.__group ? 'grp-row' : '';
+  if (row.__group) return 'grp-row';
+  return scopeLegacyChecked(row as AiConfigVO) ? 'legacy-blocked-row' : '';
 }
 
 const capability = ref<CapVo | null>(null);
@@ -3023,6 +3025,10 @@ function scopeSelectable(o: AiConfigVO): boolean {
   if (o.selectable !== undefined && o.selectable !== null) return o.selectable;
   return isLegacyFixedFree(o) || (o.currency === 'CNY' && (o.inputPricePerMillion != null || o.billingMode === 'FIXED_PER_CALL'));
 }
+/** 已勾选但当前不可选的存量旧项（缺价/停用）：标红且允许取消清理 */
+function scopeLegacyChecked(o: AiConfigVO): boolean {
+  return scopeChecked.value.has(String(o.configId)) && !scopeSelectable(o);
+}
 function creditPriceMain(o: AiConfigVO): string {
   return creditPriceText(o).main;
 }
@@ -3059,6 +3065,7 @@ function scopeSelectableSub(o: AiConfigVO): string {
   return '人民币价可换算';
 }
 function toggleScope(configId: string, on: boolean) {
+  if (!modelForm.assistantDefaultConfigId) return;
   const next = new Set(scopeChecked.value);
   if (on) {
     next.add(configId);
@@ -3076,7 +3083,18 @@ async function saveScope(next: Set<string>) {
     // 空集=发空串清空（step5 FE-8：勿改成 null——后端 update 对 null 是"保持原值"的部分提交
     // 语义，mapper COALESCE 同口径；发 null 会让清空动作静默失效）。''入库后 switchScopeIds
     // 的 isBlank 判不限，链路自洽
-    await saveAssistantModelSettingPost({ assistantDefaultConfigId: id, switchScope: next.size ? JSON.stringify([...next]) : '' });
+    const res = (await saveAssistantModelSettingPost({
+      assistantDefaultConfigId: id,
+      switchScope: next.size ? JSON.stringify([...next]) : ''
+    })) as unknown as { data?: { switchScope?: string | null } };
+    // 2027-01-01 审查回修：保存成功后按服务端规范化结果回填——取消最后一项会落空串=不限，
+    // 页面应立刻显示「全部可选模型重新勾上」，不能停在 0 勾选造成误解
+    if (res?.data && Object.prototype.hasOwnProperty.call(res.data, 'switchScope')) {
+      parseScope(res.data.switchScope);
+    } else {
+      const s = (await getAssistantModelSetting()) as unknown as { data?: { switchScope?: string | null } };
+      parseScope(s?.data?.switchScope);
+    }
   } catch {
     ElMessage.error('白名单保存失败，请重试');
     // 回滚视觉（重读服务端真值）
@@ -4988,6 +5006,16 @@ onMounted(() => {
       }
       :deep(.grp-row:hover) td.el-table__cell {
         background: var(--app-raised);
+      }
+      /* 2027-01-01：已勾但不可选的存量旧项标红（可取消清理） */
+      :deep(.legacy-blocked-row) td.el-table__cell {
+        background: var(--el-color-danger-light-9);
+      }
+      :deep(.legacy-blocked-row:hover) td.el-table__cell {
+        background: var(--el-color-danger-light-9);
+      }
+      :deep(.legacy-blocked-row) .scope-cell-sub {
+        color: var(--el-color-danger);
       }
       .scope-grp {
         display: inline-flex;

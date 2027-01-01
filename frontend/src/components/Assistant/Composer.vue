@@ -756,7 +756,7 @@
 
             <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
             <div
-              v-if="providerMenuOpen"
+              v-if="providerMenuOpen && choiceOn"
               class="zsub"
               :class="providerSide === 'left' ? 'side-left' : 'side-right'"
               role="menu"
@@ -4410,6 +4410,12 @@ async function refreshChoice() {
       lastUsedModelName: typeof d?.lastUsedModelName === 'string' && d.lastUsedModelName ? d.lastUsedModelName : undefined,
       options: Array.isArray(d?.options) ? d.options : []
     };
+    // 2027-01-01 审查回修：子栏打开期间刷新返回空清单（choiceOn 变 false）时收起子栏与搜索，
+    // 不能把只剩「管理模型」的空子栏留在屏幕上
+    if (!choiceOn.value) {
+      closeProviderMenu();
+      pickerQuery.value = '';
+    }
     // P2 修复（2026-10-09 Q7）：管理员关掉「允许自选」→ 本会话 pin 即刻清除——
     // 否则 runTurn 出口仍按残留 pin 上行 modelConfigId（后端双闸会拒，但 pill/上行不诚实）
     if (modelChoice.value.allowUserSwitch !== '1') {

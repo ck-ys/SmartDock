@@ -18,7 +18,8 @@ describe('设置页左栏与六项分节接线', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
   it('左栏按 navGroups 渲染两组，六项分节各有独立 section 与搜索锚点', () => {
-    expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
+    expect(settings).toContain('buildSettingsNavGroups({');
+    expect(settings).toContain('runtimeAccess: effectiveRuntimeAccess.value,');
     expect(settings).toContain('v-for="g in navGroups"');
     expect(settings).toContain('v-for="it in g.items"');
     expect(settings).toContain('v-else-if="section === \'runtime\'"');

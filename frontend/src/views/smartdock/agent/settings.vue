@@ -750,6 +750,7 @@ import DemoNotice from '@/components/DemoNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useSettingsStore } from '@/store/modules/settings';
 import { useDeploymentStore } from '@/store/modules/deployment';
+import { useModuleStore } from '@/store/modules/module';
 import { usePermissionStore } from '@/store/modules/permission';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
@@ -836,6 +837,7 @@ const router = useRouter();
 provide('smartdock-memory-embedded', true);
 const userStore = useUserStore();
 const deployStore = useDeploymentStore();
+const moduleStore = useModuleStore();
 const settingsStore = useSettingsStore();
 /** 作用域/身份变化 tick：设置页所有缓存格与模型面板都跟解析后的实际租户（选中租户镜像优先）走 */
 const scopeTick = ref(0);
@@ -954,7 +956,12 @@ const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: st
  * 成员只读可见、管理员可操作。
  */
 const navGroups = computed<SettingsNavGroupView[]>(() =>
-  buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
+  buildSettingsNavGroups({
+    ...actorInput.value,
+    runtimeAccess: effectiveRuntimeAccess.value,
+    // 2027-01-01 审查回修：模块目录已加载时按真实开关过滤外链（计费关闭则「计费与钱包」不显示）
+    moduleEnabled: moduleStore.loaded ? { billing: moduleStore.isEnabled('billing') } : undefined
+  }).map((g) => ({
     ...g,
     items: g.items.map((it) => {
       if (it.key === 'appearance') return { ...it, label: '外观', icon: 'layers', ready: true };
@@ -1610,6 +1617,7 @@ function onSearchHotkey(e: KeyboardEvent) {
 onMounted(() => {
   runLegacyMigration();
   if (!deployStore.loaded) void deployStore.fetch();
+  if (!moduleStore.loaded) void moduleStore.fetch();
   if (!allowed.value) {
     void router.replace('/403');
   }
