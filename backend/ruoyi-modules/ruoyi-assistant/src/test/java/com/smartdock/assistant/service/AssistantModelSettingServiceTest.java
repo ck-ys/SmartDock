@@ -101,7 +101,9 @@ class AssistantModelSettingServiceTest {
     // ------------------------------------------------------------------ update 缺省值
 
     @Test
-    void 新建行未传开关缺省写1并进入upsert实参() {
+    void 新建行未传开关传null由mapper首插缺省1() {
+        // 2027-01-01 审查回修：service 不再预填 '1'，首插缺省由 mapper VALUES 的 COALESCE 负责；
+        // 冲突分支才能保留并发窗口里别人刚写入的显式 '0'
         when(settingMapper.selectOne(any())).thenReturn(null);
         stubDefaultModelValid();
 
@@ -109,7 +111,7 @@ class AssistantModelSettingServiceTest {
 
         ArgumentCaptor<AssistantModelSetting> captor = ArgumentCaptor.forClass(AssistantModelSetting.class);
         verify(settingMapper).upsert(captor.capture());
-        assertThat(captor.getValue().getAllowUserSwitch()).isEqualTo("1");
+        assertThat(captor.getValue().getAllowUserSwitch()).isNull();
     }
 
     @Test
@@ -139,8 +141,8 @@ class AssistantModelSettingServiceTest {
     }
 
     @Test
-    void 已有行开关列为空未传开关时缺省写1() {
-        // Q1-1：列为 null 视同没设置；后续无关保存不能把它悄悄写成 0（与 view() 口径一致）
+    void 已有行开关列为空未传开关也传null由mapper冲突分支补1() {
+        // Q1-1：列为 null 视同没设置；不预填 "1" 防并发覆盖显式 0，缺省值由 mapper 冲突分支负责
         when(settingMapper.selectOne(any())).thenReturn(setting(null, null));
         stubDefaultModelValid();
 
@@ -148,20 +150,37 @@ class AssistantModelSettingServiceTest {
 
         ArgumentCaptor<AssistantModelSetting> captor = ArgumentCaptor.forClass(AssistantModelSetting.class);
         verify(settingMapper).upsert(captor.capture());
-        assertThat(captor.getValue().getAllowUserSwitch()).isEqualTo("1");
+        assertThat(captor.getValue().getAllowUserSwitch()).isNull();
+    }
+
+    @Test
+    void 读取存量数字雪花数组时规范化为字符串数组避免前端精度丢失() {
+        when(settingMapper.selectOne(any()))
+            .thenReturn(setting("1", "[9200000000000000101]"));
+
+        AssistantModelSettingService.SettingView view = service.view(TENANT);
+
+        assertThat(view.switchScope()).isEqualTo("[\"9200000000000000101\"]");
+    }
+
+    @Test
+    void 读取存量坏JSON时保持原文交给读取侧failOpen告警() {
+        when(settingMapper.selectOne(any())).thenReturn(setting("1", "oops"));
+
+        assertThat(service.view(TENANT).switchScope()).isEqualTo("oops");
     }
 
     // ------------------------------------------------------------------ switchScope 校验
 
     @Test
     void 开放范围含缺价模型被拒且文案带模型名与原因() {
-        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[20]"));
+        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[\"10\"]"));
         stubDefaultModelValid();
         when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
             .thenReturn(List.of(usableVo(DEFAULT_ID, "MINIMAX", "M2"),
                 blockedVo(20L, "MINIMAX", "M3", "缺积分价：没有独立积分价，也没有人民币价可换算")));
 
-        assertThatThrownBy(() -> service.update(TENANT, DEFAULT_ID, "1", "[20]", null, null, null))
+        assertThatThrownBy(() -> service.update(TENANT, DEFAULT_ID, "1", "[10,20]", null, null, null))
             .isInstanceOf(ServiceException.class)
             .hasMessageContaining("开放范围里有不可选的模型")
             .hasMessageContaining("MiniMax/M3")
@@ -171,7 +190,7 @@ class AssistantModelSettingServiceTest {
 
     @Test
     void 开放范围含别租户非对话停用模型分别给出原因() {
-        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[101,102,103]"));
+        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[\"10\"]"));
         stubDefaultModelValid();
         when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
             .thenReturn(List.of(usableVo(DEFAULT_ID, "MINIMAX", "M2")));
@@ -190,7 +209,7 @@ class AssistantModelSettingServiceTest {
 
     @Test
     void 不可选模型超过三个时只列前三个并带总数() {
-        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[201,202,203,204]"));
+        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[\"10\"]"));
         stubDefaultModelValid();
         when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
             .thenReturn(List.of(usableVo(DEFAULT_ID, "MINIMAX", "M2")));
@@ -209,6 +228,46 @@ class AssistantModelSettingServiceTest {
     }
 
     @Test
+    void 存量白名单里的旧不可选模型允许保留并可逐条取消() {
+        // 2027-01-01 审查回修：旧脏数据（20 缺价）已在存量白名单里时，不能因为它挡住管理员取消其它项/清理
+        when(settingMapper.selectOne(any())).thenReturn(setting("1", "[10,20]"));
+        stubDefaultModelValid();
+        when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
+            .thenReturn(List.of(usableVo(DEFAULT_ID, "MINIMAX", "M2")));
+
+        // 保留旧项：允许（20 不是本次新加）
+        service.update(TENANT, DEFAULT_ID, "1", "[10,20]", null, null, null);
+        ArgumentCaptor<AssistantModelSetting> captor = ArgumentCaptor.forClass(AssistantModelSetting.class);
+        verify(settingMapper).upsert(captor.capture());
+        assertThat(captor.getValue().getSwitchScope()).isEqualTo("[\"10\",\"20\"]");
+
+        // 清掉旧项：允许
+        service.update(TENANT, DEFAULT_ID, "1", "[10]", null, null, null);
+
+        // 新加不可选模型仍拒绝
+        org.mockito.Mockito.clearInvocations(settingMapper);
+        assertThatThrownBy(() -> service.update(TENANT, DEFAULT_ID, "1", "[10,20,30]", null, null, null))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("开放范围里有不可选的模型");
+        verify(settingMapper, never()).upsert(any());
+    }
+
+    @Test
+    void 开放范围数字雪花ID规范化为字符串数组且去重() {
+        when(settingMapper.selectOne(any())).thenReturn(null);
+        stubDefaultModelValid();
+        when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
+            .thenReturn(List.of(usableVo(10L, "MINIMAX", "M2"),
+                usableVo(9200000000000000101L, "DEEPSEEK", "deepseek-chat")));
+
+        service.update(TENANT, DEFAULT_ID, "1", "[9200000000000000101,10,10]", null, null, null);
+
+        ArgumentCaptor<AssistantModelSetting> captor = ArgumentCaptor.forClass(AssistantModelSetting.class);
+        verify(settingMapper).upsert(captor.capture());
+        assertThat(captor.getValue().getSwitchScope()).isEqualTo("[\"9200000000000000101\",\"10\"]");
+    }
+
+    @Test
     void 开放范围不是JSON数组时拒绝并给人话() {
         when(settingMapper.selectOne(any())).thenReturn(setting("1", "not-json"));
         stubDefaultModelValid();
@@ -220,7 +279,7 @@ class AssistantModelSettingServiceTest {
     }
 
     @Test
-    void 合法开放范围通过校验并原样保存() {
+    void 合法开放范围通过校验并规范化为字符串数组() {
         when(settingMapper.selectOne(any())).thenReturn(null);
         stubDefaultModelValid();
         when(aiConfigService.listUsableWithPrice(TENANT, "CHAT"))
@@ -231,7 +290,7 @@ class AssistantModelSettingServiceTest {
 
         ArgumentCaptor<AssistantModelSetting> captor = ArgumentCaptor.forClass(AssistantModelSetting.class);
         verify(settingMapper).upsert(captor.capture());
-        assertThat(captor.getValue().getSwitchScope()).isEqualTo("[10,20]");
+        assertThat(captor.getValue().getSwitchScope()).isEqualTo("[\"10\",\"20\"]");
     }
 
     @Test
@@ -284,7 +343,8 @@ class AssistantModelSettingServiceTest {
         String sql = String.join("", insert.value());
         // 首插（VALUES）缺省开放 '1'；更新冲突分支必须用入参而不是 EXCLUDED（VALUES 里的 COALESCE 会把 null 变 '1' 覆盖存量关闭）
         assertThat(sql).contains("COALESCE(#{s.allowUserSwitch}, '1')");
-        assertThat(sql).contains("allow_user_switch = COALESCE(#{s.allowUserSwitch}, assistant_model_setting.allow_user_switch)");
+        assertThat(sql).contains(
+            "allow_user_switch = COALESCE(#{s.allowUserSwitch}, COALESCE(assistant_model_setting.allow_user_switch, '1'))");
         assertThat(sql).doesNotContain("allow_user_switch = COALESCE(EXCLUDED.allow_user_switch");
         assertThat(sql).contains("switch_scope = COALESCE(EXCLUDED.switch_scope, assistant_model_setting.switch_scope)");
     }

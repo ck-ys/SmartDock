@@ -84,4 +84,10 @@ describe('Q2-1 工作台模型选择器：空态卡与空入口收起', () => {
     expect(TPL).toContain('class="zslider"');
     expect(TPL).toContain('@click.stop="goManageModels"');
   });
+
+  it('2027-01-01 审查回修：子栏同时受 choiceOn 约束，刷新返回空清单时收起子栏与搜索', () => {
+    expect(TPL).toContain('v-if="providerMenuOpen && choiceOn"');
+    const refresh = fnBody(SRC, 'async function refreshChoice()', 'function retryChoice()');
+    expect(refresh).toMatch(/if \(!choiceOn\.value\) \{\s*closeProviderMenu\(\);\s*pickerQuery\.value = '';\s*\}/);
+  });
 });

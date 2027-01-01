@@ -35,9 +35,13 @@ describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复�
     expect(template).toContain('进入企业后台');
   });
 
-  it('左栏经 buildSettingsNavGroups 渲染分组（Q3-1 有意变更：管理员首组为管理组，个人/工作区/智能体三组保留），不渲染作用域徽标；旧管理分节 deployment 不渲染在设置页', () => {
+  it('左栏经 buildSettingsNavGroups 渲染分组（Q3-1 有意变更：管理员首组为管理组，个人/工作区/智能体三组保留），不渲染作用域徽标；旧管理分节 deployment 不渲染在设置页；模块目录已加载时传入 billing 开关', () => {
     expect(settings).toContain('const navGroups = computed<SettingsNavGroupView[]>');
-    expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
+    expect(settings).toContain('buildSettingsNavGroups({');
+    expect(settings).toContain('runtimeAccess: effectiveRuntimeAccess.value,');
+    expect(settings).toContain("moduleEnabled: moduleStore.loaded ? { billing: moduleStore.isEnabled('billing') } : undefined");
+    expect(settings).toContain("import { useModuleStore } from '@/store/modules/module';");
+    expect(settings).toContain('if (!moduleStore.loaded) void moduleStore.fetch();');
     const template = settings.slice(0, settings.indexOf('</main>'));
     expect(template).not.toContain('v-for="s in scopeOptions"');
     expect(template).toContain('v-for="g in navGroups"');

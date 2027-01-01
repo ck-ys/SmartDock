@@ -132,7 +132,8 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(drawer).toContain('v-show="it.ready !== false"');
     expect(drawer).toContain('class="set-mnav-pitem"');
     // 抽屉与顶栏分节条共用同一 navGroups（buildSettingsNavGroups 输出）
-    expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
+    expect(settings).toContain('buildSettingsNavGroups({');
+    expect(settings).toContain('runtimeAccess: effectiveRuntimeAccess.value,');
     const visible = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' })
       .flatMap((g) => g.items)
       .filter((it) => it.ready !== false);

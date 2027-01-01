@@ -320,6 +320,25 @@ describe('Q3-1 设置左栏管理组（2026-12-31）', () => {
     const orgAdmin = groupOf(buildSettingsNavGroups({ ...ORG_PLATFORM_ADMIN, mode: 'org', runtimeAccess: 'edit' }), 'admin');
     expect(orgAdmin.items.map((i) => i.key)).toEqual(['admin-model', 'admin-members', 'admin-quota', 'admin-caps', 'admin-billing']);
   });
+
+  it('2027-01-01 审查回修：计费模块关闭时隐藏「计费与钱包」入口，开启或模块状态未加载时保留', () => {
+    const closed = groupOf(
+      buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit', moduleEnabled: { billing: false } }),
+      'admin'
+    );
+    expect(closed.items.map((i) => i.key)).toEqual([
+      'admin-modules',
+      'admin-model',
+      'admin-members',
+      'admin-quota',
+      'admin-caps'
+    ]);
+    const open = groupOf(
+      buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit', moduleEnabled: { billing: true } }),
+      'admin'
+    );
+    expect(open.items.map((i) => i.key)).toEqual(ADMIN_EXPECTED.map((i) => i.key));
+  });
 });
 
 describe('Q6-1 手机档顶部分节条（2026-12-28）', () => {

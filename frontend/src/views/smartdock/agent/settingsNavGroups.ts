@@ -101,7 +101,13 @@ export function isMobileNavAtEnd(scrollLeft: number, clientWidth: number, scroll
  * 业务模块 → 模型与钥匙 → 成员与角色 → 额度设计 → 能力权限（三档开关） → 计费与钱包。
  * 复用 tenantAdminLinks.ts / settingsScope.ts 的标题、跳转目标与权限判定；无权限项不出现；不带 badge / hint。
  */
-function buildAdminNavItems(input: SettingsActorInput): AgentSettingsNavItem[] {
+/** 2027-01-01 审查回修：管理外链只有目标路由实际可达时才显示（计费模块关闭时菜单会被后端裁掉） */
+export interface SettingsNavGroupsInput extends SettingsActorInput {
+  runtimeAccess: RuntimeAccess;
+  moduleEnabled?: Partial<Record<'profile' | 'billing' | 'risk' | 'mission' | 'file_security', boolean>>;
+}
+
+function buildAdminNavItems(input: SettingsNavGroupsInput): AgentSettingsNavItem[] {
   const items: AgentSettingsNavItem[] = [];
   const push = (key: string, label: string, icon: string, to: string) => {
     items.push({ key, label, icon, scope: 'tenant', to });
@@ -126,12 +132,14 @@ function buildAdminNavItems(input: SettingsActorInput): AgentSettingsNavItem[] {
   if (caps?.allowed) push('admin-caps', caps.title, 'sparkles', caps.to);
 
   const billing = sensitive.find((r) => r.key === 'billing');
-  if (billing?.allowed) push('admin-billing', billing.title, 'credit-card', billing.to);
+  if (billing?.allowed && input.moduleEnabled?.billing !== false) {
+    push('admin-billing', billing.title, 'credit-card', billing.to);
+  }
 
   return items;
 }
 
-export function buildSettingsNavGroups(input: SettingsActorInput & { runtimeAccess: RuntimeAccess }): SettingsNavGroupView[] {
+export function buildSettingsNavGroups(input: SettingsNavGroupsInput): SettingsNavGroupView[] {
   const personal = buildSettingsNav(input).find((g) => g.scope === 'personal');
   // 2026-12-19 用户打回：设置左栏不显示作用域徽标（个人/本租户/平台级都是后端作用域概念，不上界面）
   const personalItems: AgentSettingsNavItem[] = (personal?.items ?? []).map((it) => ({ ...it, badge: undefined }));
