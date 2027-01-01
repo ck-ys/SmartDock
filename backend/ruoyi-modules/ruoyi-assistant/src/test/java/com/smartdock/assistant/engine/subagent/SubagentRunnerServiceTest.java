@@ -101,7 +101,9 @@ class SubagentRunnerServiceTest {
         try {
             Field field = parentState.getClass().getDeclaredField(fieldName);
             field.setAccessible(true);
-            return ((java.util.Collection<?>) field.get(parentState)).size();
+            synchronized (parentState) {
+                return ((java.util.Collection<?>) field.get(parentState)).size();
+            }
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
@@ -545,8 +547,9 @@ class SubagentRunnerServiceTest {
             latches.computeIfAbsent("A0", k -> new CountDownLatch(1)).countDown();
             awaitTrue(() -> {
                 SubagentRunRow r = store.row(waitId);
-                return r != null && SubagentRunStatus.isTerminal(r.status());
-            }, 4_000L, "排队晋升装配失败应落终态，不能停在 running");
+                return r != null && SubagentRunStatus.isTerminal(r.status()) && !runner.owns(waitId)
+                    && parentSlotCount(runner, SubagentRunnerService.parentKey(parentA), "active") == 2;
+            }, 4_000L, "排队晋升装配失败应落终态、释放内存占用并回退父会话活动槽位");
             SubagentRunRow row = store.row(waitId);
             assertEquals(SubagentRunStatus.FAILED, row.status());
             assertEquals("子智能体执行失败，请稍后再试", row.errorMessage());
