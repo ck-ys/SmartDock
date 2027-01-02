@@ -201,16 +201,19 @@ export interface KbStatusInput {
   testedFingerprint: string | null;
   currentFingerprint: string;
   dirty: KbDirtyState;
+  /** 测试参数改动过（即使已改回原值）必须重新测试，旧结果不能复活 */
+  testStale?: boolean;
 }
 
 /**
  * 六态 + 未配置的统一状态规则：
- * 测试中 > 保存失败 > 连接输入改动（旧结果立即失效）> 当前指纹匹配的测试结果 >
- * 其他未保存修改（仅允许范围 / 连接名称）> 已保存连接状态。
+ * 只显示当前输入的测试进度。旧请求未结束时，仍禁用重测按钮。
+ * 保存失败 > 连接输入改动过 > 当前指纹匹配的测试结果 > 其他未保存修改 > 已保存连接状态。
  */
 export function resolveConnectionUiStatus(input: KbStatusInput): KbConnectionUiStatus {
-  if (input.testing) return 'testing';
+  if (input.testing && !input.testStale) return 'testing';
   if (input.saveError) return 'save-failed';
+  if (input.testStale) return 'dirty';
   const testValid =
     !!input.testResult && input.testedFingerprint !== null && input.testedFingerprint === input.currentFingerprint;
   if (testValid) return testResultStatus(input.testResult!.status);
@@ -321,9 +324,9 @@ export function connectionBannerView(input: KbBannerInput): KbStatusBanner | nul
       return {
         tone: 'warning',
         icon: 'warn',
-        text: '有未保存修改 · 上次测试结果已失效',
+        text: '连接信息已改动，请重新测试。',
         action: null,
-        right: '保存前请重新测试'
+        right: ''
       };
     }
     if (dirty?.allowedDirty && !dirty.formDirty) {

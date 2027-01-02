@@ -723,8 +723,13 @@ export const pageSegmentMembers = (
 ): Promise<TableDataInfo<ProfileSegmentMemberRow>> =>
   table<ProfileSegmentMemberRow>({ url: `${BASE}/segment/${segmentId}/members`, method: 'get', params });
 
+/** 运行记录失败在分群抽屉内就地提示并「重新读取」，不再叠一层全局弹错；401 不静默，仍走统一重登。 */
 export const listSegmentRuns = (segmentId: string): Promise<ProfileSegmentRun[]> =>
-  r<ProfileSegmentRun[]>({ url: `${BASE}/segment/${segmentId}/runs`, method: 'get' });
+  r<ProfileSegmentRun[]>({
+    url: `${BASE}/segment/${segmentId}/runs`,
+    method: 'get',
+    custom: { silentCodes: [0, 400, 404, 405, 409, 415, 422, 429, 500, 501, 502, 503, 504, 520, 521, 522, 601] }
+  });
 
 // ---------------------------------------------------------------- 触达 / 导出（批9）
 

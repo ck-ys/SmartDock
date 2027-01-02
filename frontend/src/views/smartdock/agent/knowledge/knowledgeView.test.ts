@@ -224,9 +224,9 @@ describe('连接状态与六态文案', () => {
     ).toEqual({
       tone: 'warning',
       icon: 'warn',
-      text: '有未保存修改 · 上次测试结果已失效',
+      text: '连接信息已改动，请重新测试。',
       action: null,
-      right: '保存前请重新测试'
+      right: ''
     });
     expect(
       connectionBannerView({
@@ -375,6 +375,14 @@ describe('未保存判断与状态规则（Q4）', () => {
         testedFingerprint: base.currentFingerprint
       })
     ).toBe('connected');
+    expect(
+      resolveConnectionUiStatus({
+        ...base,
+        testStale: true,
+        testResult: { status: 'CONNECTED', message: '连接成功', durationMs: 30 },
+        testedFingerprint: base.currentFingerprint
+      })
+    ).toBe('dirty');
     expect(
       resolveConnectionUiStatus({
         ...base,

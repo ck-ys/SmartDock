@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, reactive, type App } from 'vue';
 
 const kbApi = vi.hoisted(() => ({
   listKbProviders: vi.fn(),
@@ -204,6 +204,35 @@ async function mount(props: Record<string, unknown> = {}): Promise<HTMLElement> 
   app.mount(host);
   await flush();
   return host;
+}
+
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function mountReactive(initial: Record<string, unknown> = {}): Promise<{ root: HTMLElement; state: Record<string, unknown> }> {
+  const state = reactive<Record<string, unknown>>({
+    scope: 'personal',
+    scopeEpoch: 1,
+    canManage: true,
+    ...initial
+  });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  app = createApp({ render: () => h(KnowledgePanel, state) });
+  app.mount(host);
+  await flush();
+  return { root: host, state };
 }
 
 function unmount(): void {
@@ -468,7 +497,7 @@ describe('KnowledgePanel：多库切换、允许范围与上传目标（Q2-1）'
 });
 
 describe('KnowledgePanel：Q4 状态规则与保存二次确认', () => {
-  it('改服务地址立即失效旧结果：状态条变琥珀「有未保存修改 · 上次测试结果已失效」', async () => {
+  it('改服务地址立即失效旧结果：状态条显示「连接信息已改动，请重新测试。」', async () => {
     const root = await mount();
     openConnectionForm(root);
     await flush();
@@ -477,8 +506,8 @@ describe('KnowledgePanel：Q4 状态规则与保存二次确认', () => {
     await flush();
     const bar = root.querySelector('.kp-statusbar') as HTMLElement;
     expect(bar.className).toContain('kp-statusbar--warning');
-    expect(bar.textContent).toContain('有未保存修改 · 上次测试结果已失效');
-    expect(bar.textContent).toContain('保存前请重新测试');
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(bar.textContent).not.toContain('上次测试结果已失效');
     expect(bar.textContent).not.toContain('连接正常');
   });
 
@@ -585,7 +614,7 @@ describe('KnowledgePanel：Q4 状态规则与保存二次确认', () => {
     setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://2.2.2.2:18080');
     await flush();
     const bar = root.querySelector('.kp-statusbar') as HTMLElement;
-    expect(bar.textContent).toContain('有未保存修改 · 上次测试结果已失效');
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
     expect(bar.textContent).not.toContain('保存失败');
   });
 
@@ -1066,5 +1095,677 @@ describe('KnowledgePanel：检索与引用区（Q4-1 / W6-F2）', () => {
     const root = await mount();
     expect(root.querySelector('.kbcl-card')).toBeNull();
     expect(kbApi.listKbCallLogs).not.toHaveBeenCalled();
+  });
+});
+
+describe('KnowledgePanel：U02 文档上传/重试结果只属原库', () => {
+  function twoKbDocs() {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 1, kbId: 'kb-1', fileName: 'A 原文.docx', uploadStatus: 'READY' })],
+      'kb-2': [makeDoc({ id: 3, kbId: 'kb-2', fileName: 'B 原文.docx', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    return docsByKb;
+  }
+
+  function clickKb(root: HTMLElement, index: number): void {
+    (Array.from(root.querySelectorAll('li.kp-kb-row'))[index] as HTMLElement).click();
+  }
+
+  it.each(['上传', '重试'])('切回 A 后，过期列表不能覆盖先完成的%s', async (action) => {
+    const data = twoKbDocs();
+    const retry = action === '重试';
+    if (retry) data['kb-1'][0].uploadStatus = 'FAILED';
+    const ready = makeDoc({ id: retry ? 1 : 10, fileName: retry ? 'A 原文.docx' : 'A 新增.md' });
+    const result = deferred<typeof ready>();
+    const api = retry ? kbApi.retryKbDocument : kbApi.uploadKbDocument;
+    api.mockReturnValueOnce(result.promise);
+    const root = await mount();
+    if (retry) root.querySelector<HTMLButtonElement>('.kp-doc-retry')!.click();
+    else pickFile(root, new File(['x'], ready.fileName, { type: 'text/markdown' }));
+    await flush();
+    expect(api).toHaveBeenCalledTimes(1);
+    clickKb(root, 1);
+    await flush();
+    const old = deferred<(typeof ready)[]>();
+    const snapshot = [...data['kb-1']];
+    kbApi.listKbDocuments.mockReturnValueOnce(old.promise);
+    clickKb(root, 0);
+    await flush();
+    expect(textOf(root)).toContain('正在读取文档列表');
+    data['kb-1'] = retry ? [ready] : [ready, ...snapshot];
+    result.resolve(ready);
+    await flush();
+    old.resolve(snapshot);
+    await flush();
+    expect(Array.from(root.querySelectorAll('.kp-doc-name'), (el) => el.textContent)).toEqual(data['kb-1'].map((d) => d.fileName));
+    expect(root.querySelector('.kp-doc-retry')).toBeNull();
+    expect(root.querySelectorAll('.kp-doc-badge')).toHaveLength(data['kb-1'].length);
+  });
+
+  it('刷新库列表自动回到 A 时补报一次 A 的失败', async () => {
+    twoKbDocs();
+    const upload = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockReturnValueOnce(upload.promise);
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 新增.md', { type: 'text/markdown' }));
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    upload.reject(new Error('A 上传失败'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+    kbApi.listKbKnowledgeBases.mockResolvedValue([KBS[0]]);
+    openConnectionForm(root);
+    await flush();
+    for (let i = 0; i < 2; i++) {
+      root.querySelector<HTMLButtonElement>('.kp-save')!.click();
+      await flush();
+      expect(root.querySelector('.kp-doc-title h2')?.textContent).toContain('制度手册');
+      expect(ep.ElMessage.error).toHaveBeenCalledTimes(1);
+      expect(ep.ElMessage.error).toHaveBeenCalledWith('A 上传失败');
+    }
+  });
+
+  it.each(['地址', '凭据'])('保存连接后等待期间修改%s，旧回执不能覆盖新的连接参数', async (field) => {
+    const saved = deferred<typeof CONN>();
+    kbApi.saveKbConnection.mockReturnValueOnce(saved.promise);
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    const key = root.querySelector<HTMLInputElement>('.kp-input-key')!;
+    const base = root.querySelector<HTMLInputElement>('.kp-input-base')!;
+    setValue(key, 'sample');
+    root.querySelector<HTMLButtonElement>('.kp-save')!.click();
+    await flush();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    if (field === '地址') setValue(base, 'https://new.example.invalid');
+    else setValue(key, 'replacement');
+    await flush();
+    saved.resolve({ ...CONN });
+    await flush();
+    expect(root.querySelector<HTMLInputElement>('.kp-input-base')!.value).toBe(field === '地址' ? 'https://new.example.invalid' : CONN.baseUrl);
+    expect(root.querySelector<HTMLInputElement>('.kp-input-key')!.value).toBe(field === '地址' ? '' : 'replacement');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+  });
+
+  it.each([
+    ['名称', '成功'],
+    ['名称', '失败'],
+    ['凭据', '成功'],
+    ['凭据', '失败']
+  ])('同一连接只更新%s，仍显示原上传进度并收到%s结果', async (field, outcome) => {
+    twoKbDocs();
+    const upload = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockReturnValueOnce(upload.promise);
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 新增.md', { type: 'text/markdown' }));
+    await flush();
+    openConnectionForm(root);
+    await flush();
+    if (field === '名称') {
+      openAdvanced(root);
+      await flush();
+      setValue(root.querySelector<HTMLInputElement>('.kp-input-name')!, '仅改名');
+    } else {
+      setValue(root.querySelector<HTMLInputElement>('.kp-input-key')!, 'sample');
+    }
+    root.querySelector<HTMLButtonElement>('.kp-save')!.click();
+    await flush();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    const payload = kbApi.saveKbConnection.mock.calls[0][0];
+    if (field === '名称') expect(payload.displayName).toBe('仅改名');
+    else expect(payload.apiKey).toBe('sample');
+    expect.soft(root.querySelector<HTMLButtonElement>('.kp-upload-btn')!.disabled).toBe(true);
+    expect.soft(textOf(root)).toContain('上传中');
+    if (outcome === '成功') upload.resolve(makeDoc({ id: 10, fileName: 'A 新增.md' }));
+    else upload.reject(new Error('上传失败样本'));
+    await flush();
+    expect(root.querySelector<HTMLButtonElement>('.kp-upload-btn')!.disabled).toBe(false);
+    if (outcome === '成功') expect(textOf(root)).toContain('A 新增.md');
+    else expect(ep.ElMessage.error).toHaveBeenCalledWith('上传失败样本');
+  });
+
+  it('上传中切到 B：进度与完成只属 A，B 始终 1 份，切回 A 重读并看到新文件', async () => {
+    const docsByKb = twoKbDocs();
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockImplementationOnce((_kb: string, _file: File, onProgress?: (p: number) => void) => {
+      onProgress?.(32);
+      return pending.promise;
+    });
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 新增.md', { type: 'text/markdown' }));
+    await flush();
+    expect(textOf(root)).toContain('上传中 32%');
+
+    clickKb(root, 1);
+    await flush();
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toContain('合同模板');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('B 原文.docx');
+    expect(root.querySelector('.kp-doc-card')?.textContent).not.toContain('上传中');
+    expect(buttonByText(root, '上传到「合同模板」')?.disabled).toBe(true);
+
+    const added = makeDoc({ id: 10, kbId: 'kb-1', fileName: 'A 新增.md', uploadStatus: 'READY' });
+    docsByKb['kb-1'].unshift(added);
+    pending.resolve(added);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelector('.kp-doc-card')?.textContent).not.toContain('A 新增.md');
+    expect(buttonByText(root, '上传到「合同模板」')?.disabled).toBe(false);
+
+    const callsBefore = kbApi.listKbDocuments.mock.calls.filter((c) => c[0] === 'kb-1').length;
+    clickKb(root, 0);
+    await flush();
+    expect(kbApi.listKbDocuments.mock.calls.filter((c) => c[0] === 'kb-1').length).toBeGreaterThan(callsBefore);
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row')).map((r) => r.textContent ?? '');
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.includes('A 新增.md'))).toBe(true);
+    expect(rows.some((r) => r.includes('A 原文.docx'))).toBe(true);
+  });
+
+  it('上传 A→B→A：回到 A 显示原进度，完成后合并落库且不重复', async () => {
+    const docsByKb = twoKbDocs();
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockImplementationOnce((_kb: string, _file: File, onProgress?: (p: number) => void) => {
+      onProgress?.(32);
+      return pending.promise;
+    });
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 新增.md', { type: 'text/markdown' }));
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    clickKb(root, 0);
+    await flush();
+    expect(textOf(root)).toContain('上传中 32%');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
+
+    const added = makeDoc({ id: 10, kbId: 'kb-1', fileName: 'A 新增.md', uploadStatus: 'READY' });
+    docsByKb['kb-1'].unshift(added);
+    pending.resolve(added);
+    await flush();
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row')).map((r) => r.textContent ?? '');
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.includes('A 新增.md') && r.includes('已就绪'))).toBe(true);
+    expect(root.querySelectorAll('.kp-doc-retry')).toHaveLength(0);
+  });
+
+  it('重试中切到 B：重试结果不迁到 B；回到 A 重读显示已就绪且不重复', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: 'A 坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })],
+      'kb-2': [makeDoc({ id: 21, kbId: 'kb-2', fileName: 'B 原文.docx', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('B 原文.docx');
+
+    docsByKb['kb-1'][0] = { ...docsByKb['kb-1'][0], uploadStatus: 'READY', errorMessage: null };
+    pending.resolve({ ...docsByKb['kb-1'][0] });
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('B 原文.docx');
+    expect(root.querySelector('.kp-doc-card')?.textContent).not.toContain('A 坏文件.pdf');
+
+    clickKb(root, 0);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('A 坏文件.pdf');
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('已就绪');
+    expect(root.querySelectorAll('.kp-doc-retry')).toHaveLength(0);
+  });
+
+  it('重试 A→B→A：回到 A 后操作返回，原地更新不重复', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: 'A 坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })],
+      'kb-2': [makeDoc({ id: 21, kbId: 'kb-2', fileName: 'B 原文.docx', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    clickKb(root, 0);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).toContain('解析失败');
+
+    docsByKb['kb-1'][0] = { ...docsByKb['kb-1'][0], uploadStatus: 'READY', errorMessage: null };
+    pending.resolve({ ...docsByKb['kb-1'][0] });
+    await flush();
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row')).map((r) => r.textContent ?? '');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('已就绪');
+    expect(root.querySelectorAll('.kp-doc-retry')).toHaveLength(0);
+  });
+
+  it('同名不同标识：上传 A 同名文件不污染 B；切回 A 显示两份同名', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: '同名.md', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })],
+      'kb-2': [makeDoc({ id: 21, kbId: 'kb-2', fileName: '同名.md', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    pickFile(root, new File(['x'], '同名.md', { type: 'text/markdown' }));
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelectorAll('.kp-doc-badge')[0]?.textContent).toContain('已就绪');
+
+    const added = makeDoc({ id: 101, kbId: 'kb-1', fileName: '同名.md', uploadStatus: 'READY' });
+    docsByKb['kb-1'].unshift(added);
+    pending.resolve(added);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelectorAll('.kp-doc-badge')[0]?.textContent).toContain('已就绪');
+
+    clickKb(root, 0);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
+    const badges = Array.from(root.querySelectorAll('.kp-doc-badge')).map((b) => b.textContent ?? '');
+    expect(badges).toContain('已就绪');
+    expect(badges).toContain('解析失败');
+  });
+
+  it('同名不同标识：重试 A 同名文件不污染 B；回到 A 原地更新', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: '同名.md', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })],
+      'kb-2': [makeDoc({ id: 21, kbId: 'kb-2', fileName: '同名.md', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    docsByKb['kb-1'][0] = { ...docsByKb['kb-1'][0], uploadStatus: 'READY', errorMessage: null };
+    pending.resolve({ ...docsByKb['kb-1'][0] });
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelectorAll('.kp-doc-badge')[0]?.textContent).toContain('已就绪');
+
+    clickKb(root, 0);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(root.querySelectorAll('.kp-doc-badge')[0]?.textContent).toContain('已就绪');
+  });
+
+  it('上传迟到失败：B 不弹错，首次切回 A 提示一次且无残留进度行', async () => {
+    twoKbDocs();
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 失败.md', { type: 'text/markdown' }));
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    pending.reject(new Error('本地上传失败样本'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+
+    clickKb(root, 0);
+    await flush();
+    expect(ep.ElMessage.error).toHaveBeenCalledTimes(1);
+    expect(ep.ElMessage.error).toHaveBeenCalledWith('本地上传失败样本');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).not.toContain('上传中');
+    expect(root.querySelector('.kp-doc-card')?.textContent).toContain('A 原文.docx');
+
+    ep.ElMessage.error.mockClear();
+    clickKb(root, 1);
+    await flush();
+    clickKb(root, 0);
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('重试迟到失败：B 不弹错，首次切回 A 提示一次', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: 'A 坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })],
+      'kb-2': [makeDoc({ id: 21, kbId: 'kb-2', fileName: 'B 原文.docx', uploadStatus: 'READY' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    clickKb(root, 1);
+    await flush();
+    pending.reject(new Error('重试失败样本'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+
+    clickKb(root, 0);
+    await flush();
+    expect(ep.ElMessage.error).toHaveBeenCalledTimes(1);
+    expect(ep.ElMessage.error).toHaveBeenCalledWith('重试失败样本');
+    expect(textOf(root)).toContain('解析失败');
+    expect(root.querySelectorAll('.kp-doc-retry')).toHaveLength(1);
+
+    ep.ElMessage.error.mockClear();
+    clickKb(root, 1);
+    await flush();
+    clickKb(root, 0);
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('上传中取消勾选允许库：不切当前库、不换上传目标，完成后仍落 A', async () => {
+    const docsByKb = twoKbDocs();
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.uploadKbDocument.mockImplementationOnce((_kb: string, _file: File, onProgress?: (p: number) => void) => {
+      onProgress?.(32);
+      return pending.promise;
+    });
+    const root = await mount();
+    pickFile(root, new File(['x'], 'A 新增.md', { type: 'text/markdown' }));
+    await flush();
+    const checks = Array.from(root.querySelectorAll('input.kp-kb-check')) as HTMLInputElement[];
+    checks[0].click();
+    checks[0].dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toContain('制度手册');
+    expect(textOf(root)).toContain('上传中 32%');
+    expect(root.querySelector('.kp-kb-dirty')).not.toBeNull();
+    expect(kbApi.uploadKbDocument.mock.calls[0][0]).toBe('kb-1');
+
+    const added = makeDoc({ id: 10, kbId: 'kb-1', fileName: 'A 新增.md', uploadStatus: 'READY' });
+    docsByKb['kb-1'].unshift(added);
+    pending.resolve(added);
+    await flush();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
+    expect((root.querySelectorAll('input.kp-kb-check')[0] as HTMLInputElement).checked).toBe(false);
+    expect(root.querySelector('.kp-kb-dirty')).not.toBeNull();
+    expect(docsByKb['kb-2']).toHaveLength(1);
+  });
+
+  it('卸载后迟到失败：不再弹错、不留状态', async () => {
+    twoKbDocs();
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    kbApi.listKbDocuments.mockResolvedValueOnce([
+      makeDoc({ id: 11, kbId: 'kb-1', fileName: 'A 坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })
+    ]);
+    const root = await mount();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    unmount();
+    pending.reject(new Error('卸载后迟到失败'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('失去写权限或切换作用域：旧操作迟到失败不提示也不留待提示', async () => {
+    const docsByKb: Record<string, ReturnType<typeof makeDoc>[]> = {
+      'kb-1': [makeDoc({ id: 11, kbId: 'kb-1', fileName: 'A 坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '解析失败样本' })]
+    };
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => (docsByKb[String(kbId)] ?? []).map((d) => ({ ...d })));
+    const pending = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending.promise);
+    const { root, state } = await mountReactive();
+    (root.querySelector('.kp-doc-retry') as HTMLButtonElement).click();
+    await flush();
+    state.canManage = false;
+    await flush();
+    pending.reject(new Error('权限变化后失败'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+
+    state.canManage = true;
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+
+    const pending2 = deferred<ReturnType<typeof makeDoc>>();
+    kbApi.retryKbDocument.mockReturnValueOnce(pending2.promise);
+    await flush();
+    root.querySelector<HTMLButtonElement>('.kp-doc-retry')!.click();
+    await flush();
+    expect(kbApi.retryKbDocument).toHaveBeenCalledTimes(2);
+    state.scopeEpoch = 2;
+    await flush();
+    pending2.reject(new Error('作用域切换后失败'));
+    await flush();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('KnowledgePanel：U03 连接测试只认当前输入', () => {
+  const BASE_A = 'http://8.8.8.8:18080';
+  const BASE_B = 'https://b.example.invalid';
+
+  it('在途改服务地址：旧成功不复活，显示目标文案且旧票据不随保存提交', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    kbApi.testKbConnection.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_B);
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+    expect((root.querySelector('.kp-btn-test') as HTMLButtonElement).disabled).toBe(true);
+    pending.resolve({ status: 'CONNECTED', message: '连接成功', durationMs: 123, testTicket: 'local-ticket' });
+    await flush();
+
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(textOf(root)).not.toContain('连接正常');
+    expect(textOf(root)).not.toContain('123 ms');
+    expect(textOf(root)).not.toContain('最后检查');
+    expect((root.querySelector('.kp-btn-test') as HTMLButtonElement).disabled).toBe(false);
+
+    ep.ElMessageBox.confirm.mockResolvedValueOnce('confirm');
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    const payload = kbApi.saveKbConnection.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.testTicket).toBeUndefined();
+    expect(payload.baseUrl).toBe(BASE_B);
+  });
+
+  it('测试成功后改 B 再改回 A：仍显示目标文案，折叠摘要无旧状态/时间，保存不带旧票据', async () => {
+    kbApi.testKbConnection.mockResolvedValueOnce({
+      status: 'CONNECTED',
+      message: '连接成功',
+      durationMs: 123,
+      testTicket: 'ticket-a'
+    });
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('123 ms');
+
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_B);
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_A);
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(bar.textContent).not.toContain('连接正常');
+    expect(bar.textContent).not.toContain('123 ms');
+    expect(bar.textContent).not.toContain('最后检查');
+
+    (root.querySelector('.kp-fold-close') as HTMLButtonElement).click();
+    await flush();
+    const fold = root.querySelector('.kp-fold') as HTMLElement;
+    expect(fold.textContent).not.toContain('连接正常');
+    expect(fold.textContent).not.toContain('最后检查');
+    expect(fold.textContent).not.toContain('检索延迟');
+    (root.querySelector('.kp-fold') as HTMLElement).click();
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+
+    ep.ElMessageBox.confirm.mockClear();
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    const payload = kbApi.saveKbConnection.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.testTicket).toBeUndefined();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(textOf(root)).not.toContain('最后检查');
+  });
+
+  it.each(['失权成功', '失权失败', '切换范围', '卸载'])('保存过程中离开当前身份，忽略旧连接回执 · %s', async (action) => {
+    const save = deferred<typeof CONN>();
+    kbApi.saveKbConnection.mockReturnValueOnce(save.promise);
+    const { root, state } = await mountReactive();
+    openConnectionForm(root);
+    await flush();
+    root.querySelector<HTMLButtonElement>('.kp-save')!.click();
+    await flush();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    if (action === '卸载') unmount();
+    else if (action === '切换范围') state.scopeEpoch = 2;
+    else state.canManage = false;
+    await flush();
+    if (action === '失权失败') save.reject(new Error('旧保存失败'));
+    else save.resolve({ ...CONN, displayName: '旧连接回执' });
+    await flush();
+    expect(ep.ElMessage.success).not.toHaveBeenCalled();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+    expect(textOf(root)).not.toContain('旧保存失败');
+  });
+
+  it('只改连接名称不作废测试结果；在途改名称也保留成功响应', async () => {
+    kbApi.testKbConnection.mockResolvedValueOnce({
+      status: 'CONNECTED',
+      message: '连接成功',
+      durationMs: 123,
+      testTicket: 'ticket-a'
+    });
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('123 ms');
+
+    openAdvanced(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-name') as HTMLInputElement, '改名演示');
+    await flush();
+    let bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接正常');
+    expect(bar.textContent).toContain('123 ms');
+    expect(bar.textContent).toContain('最后检查');
+
+    const pending = deferred<Record<string, unknown>>();
+    kbApi.testKbConnection.mockReturnValueOnce(pending.promise);
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    setValue(root.querySelector('input.kp-input-name') as HTMLInputElement, '改名演示二');
+    await flush();
+    pending.resolve({ status: 'CONNECTED', message: '连接成功', durationMs: 123, testTicket: 'ticket-b' });
+    await flush();
+    bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接正常');
+    expect(bar.textContent).toContain('123 ms');
+    expect((root.querySelector('input.kp-input-name') as HTMLInputElement).value).toBe('改名演示二');
+  });
+
+  it('改工作空间立即失效；改回原值也要求重测', async () => {
+    kbApi.testKbConnection.mockResolvedValueOnce({
+      status: 'CONNECTED',
+      message: '连接成功',
+      durationMs: 123,
+      testTicket: 'ticket-a'
+    });
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    openAdvanced(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-ws') as HTMLInputElement, 'ws-b');
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接信息已改动，请重新测试。');
+    setValue(root.querySelector('input.kp-input-ws') as HTMLInputElement, 'ws-demo-01');
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(bar.textContent).not.toContain('连接正常');
+    expect(bar.textContent).not.toContain('123 ms');
+  });
+
+  it('在途改地址后迟到失败：不显示旧失败，也不覆盖改动提示', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    kbApi.testKbConnection.mockReturnValueOnce(pending.promise);
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_B);
+    await flush();
+    pending.reject(new Error('本地失败样本'));
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect(bar.textContent).not.toContain('连接失败');
+    expect(textOf(root)).not.toContain('本地失败样本');
+    expect((root.querySelector('.kp-btn-test') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('私网确认等待期间改了地址：确认后不自动改标记也不自动重测', async () => {
+    kbApi.testKbConnection.mockRejectedValueOnce({ message: 'PRIVATE_NETWORK_CONFIRM_REQUIRED' });
+    const confirmPending = deferred<string>();
+    ep.ElMessageBox.confirm.mockReturnValueOnce(confirmPending.promise);
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush(20);
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_B);
+    await flush();
+    confirmPending.resolve('confirm');
+    await flush(20);
+    expect(kbApi.testKbConnection).toHaveBeenCalledTimes(1);
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接信息已改动，请重新测试。');
+    expect((root.querySelector('input.kp-input-base') as HTMLInputElement).value).toBe(BASE_B);
+  });
+
+  it('改 B 后重新测试：只显示 B 的新结果与耗时', async () => {
+    kbApi.testKbConnection
+      .mockResolvedValueOnce({ status: 'CONNECTED', message: '连接成功', durationMs: 123, testTicket: 'ticket-a' })
+      .mockResolvedValueOnce({ status: 'CONNECTED', message: '连接成功', durationMs: 87, testTicket: 'ticket-b' });
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, BASE_B);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('连接正常');
+    expect(bar.textContent).toContain('87 ms');
+    expect(bar.textContent).not.toContain('123 ms');
   });
 });
