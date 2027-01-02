@@ -267,32 +267,40 @@
     </el-drawer>
 
     <!-- 运行记录（含人数趋势） -->
-    <el-drawer v-model="runVisible" :title="`运行记录 · ${activeSegment?.segmentName || ''}`" size="640px" destroy-on-close>
-      <v-chart v-if="runs.length >= 2" class="run-trend-chart" :option="runTrendOption" autoresize />
-      <el-table v-loading="runLoading" class="ui-table" :data="runs">
-        <template #empty>
-          <div class="ui-empty">
-            <p class="ui-empty__title">还没有运行记录</p>
-            <p class="ui-empty__hint">点击分群卡片的「评估」后会留下运行留痕</p>
-          </div>
-        </template>
-        <el-table-column label="触发" width="110">
-          <template #default="{ row }">{{ triggerLabel(row.triggerType) }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'DONE' ? 'success' : row.status === 'FAILED' ? 'danger' : 'warning'" size="small">
-              {{ runStatusLabel(row.status) }}
-            </el-tag>
+    <el-drawer v-model="runVisible" :title="`运行记录 · ${activeSegment?.segmentName || ''}`" size="640px" destroy-on-close @close="closeRuns">
+      <div v-if="runError" class="ui-empty is-error" role="alert">
+        <p class="ui-empty__title">{{ runErrorName }}的运行记录读取失败</p>
+        <div class="ui-empty__actions">
+          <el-button type="primary" :loading="runLoading" @click="retryRuns">重新读取</el-button>
+        </div>
+      </div>
+      <template v-else>
+        <v-chart v-if="runs.length >= 2" class="run-trend-chart" :option="runTrendOption" autoresize />
+        <el-table v-loading="runLoading" class="ui-table" :data="runs">
+          <template #empty>
+            <div class="ui-empty">
+              <p class="ui-empty__title">还没有运行记录</p>
+              <p class="ui-empty__hint">点击分群卡片的「评估」后会留下运行留痕</p>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column prop="totalCandidates" label="候选数" width="90" align="right" />
-        <el-table-column prop="memberCount" label="命中数" width="90" align="right" />
-        <el-table-column label="完成时间" width="170">
-          <template #default="{ row }">{{ row.finishedAt || row.startedAt || '—' }}</template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-if="!runLoading && runs.length === 0" description="还没有运行记录" />
+          <el-table-column label="触发" width="110">
+            <template #default="{ row }">{{ triggerLabel(row.triggerType) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'DONE' ? 'success' : row.status === 'FAILED' ? 'danger' : 'warning'" size="small">
+                {{ runStatusLabel(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="totalCandidates" label="候选数" width="90" align="right" />
+          <el-table-column prop="memberCount" label="命中数" width="90" align="right" />
+          <el-table-column label="完成时间" width="170">
+            <template #default="{ row }">{{ row.finishedAt || row.startedAt || '—' }}</template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-if="!runLoading && runs.length === 0" description="还没有运行记录" />
+      </template>
     </el-drawer>
 
     <!-- 发通知向导（预览 → 发送） -->
@@ -850,16 +858,55 @@ const loadMembers = async () => {
 
 const runVisible = ref(false);
 const runLoading = ref(false);
+const runError = ref(false);
+const runErrorName = ref('');
 const runs = ref<ProfileSegmentRun[]>([]);
-const openRuns = async (segment: ProfileSegment) => {
-  activeSegment.value = segment;
-  runVisible.value = true;
+/** 运行记录读取序号：每次打开 / 关闭 / 同组重开 / 切组 / 原地重读都作废前一次读取（B01-1） */
+let runRequestSeq = 0;
+
+const loadRuns = async (segment: ProfileSegment) => {
+  const seq = ++runRequestSeq;
+  runs.value = [];
+  runError.value = false;
+  runErrorName.value = '';
   runLoading.value = true;
   try {
-    runs.value = await listSegmentRuns(segment.segmentId);
+    const list = await listSegmentRuns(segment.segmentId);
+    if (seq !== runRequestSeq) return;
+    runs.value = list;
+  } catch (error) {
+    if (seq !== runRequestSeq) return;
+    const reason = error as { code?: number; response?: { status?: number } } | null;
+    if (reason?.code === 403 || reason?.response?.status === 403) {
+      runVisible.value = false;
+      return;
+    }
+    runError.value = true;
+    runErrorName.value = segment.segmentName;
   } finally {
-    runLoading.value = false;
+    if (seq === runRequestSeq) runLoading.value = false;
   }
+};
+
+const openRuns = (segment: ProfileSegment) => {
+  activeSegment.value = segment;
+  runVisible.value = true;
+  void loadRuns(segment);
+};
+
+/** 失败后留在本组原地重读；读取中不重复发起 */
+const retryRuns = () => {
+  if (!runVisible.value || !runError.value || runLoading.value || !activeSegment.value) return;
+  void loadRuns(activeSegment.value);
+};
+
+// 抽屉的 v-model 到退出动画结束才更新，开始关闭时就要作废读取。
+const closeRuns = () => {
+  runRequestSeq++;
+  runs.value = [];
+  runError.value = false;
+  runErrorName.value = '';
+  runLoading.value = false;
 };
 const triggerLabel = (trigger?: string) =>
   trigger === 'IMPORT' ? '名单导入' : trigger === 'INIT' ? '初始化' : trigger === 'SCHEDULE' ? '定时' : '手动';
