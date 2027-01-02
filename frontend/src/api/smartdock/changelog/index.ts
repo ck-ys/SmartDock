@@ -8,6 +8,10 @@ const BASE_URL = '/changelog';
 export const listChangelog = (query: ChangelogQuery): AxiosPromise<ChangelogRow[]> =>
   request({ url: `${BASE_URL}/list`, method: 'get', params: query });
 
+/** 首页「最近更新」专用读取：业务/HTTP 403 交给首页收起整块，不弹全局权限提示 */
+export const listHomeChangelog = (query: ChangelogQuery): AxiosPromise<ChangelogRow[]> =>
+  request({ url: `${BASE_URL}/list`, method: 'get', params: query, custom: { silentCodes: [403] } });
+
 /** 更新日志详情 */
 export const getChangelog = (logId: string | number): AxiosPromise<ChangelogRow> => request({ url: `${BASE_URL}/${logId}`, method: 'get' });
 

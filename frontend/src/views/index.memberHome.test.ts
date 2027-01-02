@@ -29,9 +29,17 @@ vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>();
   return {
     ...actual,
-    useRouter: () => ({ push: api.push })
+    useRouter: () => ({
+      push: api.push,
+      resolve: (path: string) =>
+        path === '/system/changelog'
+          ? { matched: [{ path: '/system/changelog' }], name: 'Changelog' }
+          : { matched: [{ path: '/:pathMatch(.*)*' }], name: 'NotFound' }
+    })
   };
 });
+
+vi.mock('@/router', () => ({ NOT_FOUND_ROUTE_PATH: '/:pathMatch(.*)*' }));
 
 vi.mock('@/api/smartdock/module', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/smartdock/module')>();
@@ -73,7 +81,11 @@ vi.mock('@/api/smartdock/assistant', async (importOriginal) => {
 
 vi.mock('@/api/smartdock/changelog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/smartdock/changelog')>();
-  return { ...actual, listChangelog: (...a: unknown[]) => api.listChangelog(...a) };
+  return {
+    ...actual,
+    listChangelog: (...a: unknown[]) => api.listChangelog(...a),
+    listHomeChangelog: (...a: unknown[]) => api.listChangelog(...a)
+  };
 });
 
 import { useUserStore } from '@/store/modules/user';
