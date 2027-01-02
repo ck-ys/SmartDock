@@ -675,8 +675,8 @@
     </div>
 
     <!-- ZCode 参考模仿 Q3-1：搜索只定位、不改值；选中后跳分节、滚动到行并高亮约 2 秒 -->
-    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch()">
-      <div class="ss-dialog" role="dialog" aria-modal="true" aria-label="搜索设置">
+    <div v-if="searchOpen" class="ss-mask" role="presentation" @mousedown.self.prevent @click.self="closeSearch()">
+      <div class="ss-dialog" role="dialog" aria-modal="true" aria-label="搜索设置" @keydown.stop="onSearchKey" @mousedown="keepSearchFocus">
         <div class="ss-bar">
           <IconSpan name="search" :size="15" />
           <input
@@ -687,11 +687,15 @@
             placeholder="搜索设置项…"
             aria-label="搜索设置项"
             autocomplete="off"
-            @keydown="onSearchKey"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="ss-results"
+            :aria-activedescendant="searchResults[searchIdx] ? 'ss-option-' + searchResults[searchIdx].id : undefined"
           />
           <button type="button" class="ss-esc" @click="closeSearch()">Esc</button>
         </div>
-        <div class="ss-list" role="listbox" aria-label="设置搜索结果">
+        <div id="ss-results" class="ss-list" role="listbox" aria-label="设置搜索结果">
           <button
             v-for="(r, i) in searchResults"
             :key="r.id"
@@ -701,7 +705,10 @@
             :class="{ on: i === searchIdx }"
             :aria-selected="i === searchIdx ? 'true' : 'false'"
             @click="chooseSearch(r)"
-            @mousemove="searchIdx = i"
+            :id="'ss-option-' + r.id"
+            :tabindex="i === searchIdx ? 0 : -1"
+            @focus="searchIdx = i"
+            @mousemove="hoverSearchItem(i)"
           >
             <span class="ss-it-top">
               <b>{{ r.title }}</b>
@@ -749,6 +756,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } f
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import { nextFocusIndex } from '@/components/Assistant/workspaceLayout';
+import { isPaletteShortcut } from '@/components/Assistant/agentPalette';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import DemoNotice from '@/components/DemoNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
@@ -1533,8 +1542,21 @@ function searchSectionLabel(sectionKey: string): string {
 }
 let foundTimer: number | undefined;
 
-watch(searchQuery, () => {
-  searchIdx.value = 0;
+watch([searchResults, searchQuery], ([rows, text], [previous, oldText]) => {
+  if (!searchOpen.value) return;
+  if (text !== oldText) {
+    searchIdx.value = 0;
+    return;
+  }
+  const current = previous[searchIdx.value];
+  if (!current) return;
+  searchIdx.value = rows.findIndex((row) => row.id === current.id);
+  if (searchIdx.value < 0 && document.activeElement?.matches('.ss-it')) searchInputRef.value?.focus();
+});
+watch([scopeEpoch, () => route.fullPath], () => {
+  // 身份或分节已变，不能再把焦点交给上一个页面的操作按钮。
+  searchReturnFocus = null;
+  closeSearch();
 });
 
 /** 搜索关闭后焦点归还目标（2026-12-26 活体审查 P2：手机侧栏开搜索→Esc 曾丢到 BODY）。
@@ -1558,7 +1580,13 @@ function closeSearch(restoreFocus = true) {
   searchOpen.value = false;
   const target = searchReturnFocus;
   searchReturnFocus = null;
-  if (restoreFocus && target?.isConnected) void nextTick(() => target.focus());
+  if (!restoreFocus) return;
+  void nextTick(() => {
+    if (searchOpen.value || !mobileNavBtnRef.value || document.activeElement !== document.body) return;
+    if (target?.isConnected) target.focus();
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>('.set-search')?.focus();
+    if (document.activeElement === document.body) mobileNavBtnRef.value?.focus();
+  });
 }
 /** 手机侧栏里的搜索入口：先收起侧栏再开搜索弹层（顶栏只保留进入企业后台图标钮与「更多 ▾」按钮） */
 function openSearchFromMobile() {
@@ -1566,57 +1594,78 @@ function openSearchFromMobile() {
   closeMobileNav(false);
   openSearch(returnTo);
 }
+function keepSearchFocus(e: MouseEvent) {
+  if (!(e.target instanceof Element && e.target.closest('input, button'))) e.preventDefault();
+}
+function hoverSearchItem(index: number) {
+  if (!document.activeElement?.matches('.ss-it')) searchIdx.value = index;
+}
 function onSearchKey(e: KeyboardEvent) {
-  const list = searchResults.value;
-  if (e.key === 'Escape') {
+  if (e.isComposing || e.keyCode === 229) return;
+  const dialog = e.currentTarget as HTMLElement;
+  if (e.key === 'Tab') {
     e.preventDefault();
-    closeSearch();
+    const order = Array.from(dialog.querySelectorAll<HTMLElement>('.ss-input, .ss-esc, .ss-it.on'));
+    const index = order.findIndex((item) => item === document.activeElement);
+    order[nextFocusIndex(index, order.length, e.shiftKey)]?.focus();
     return;
   }
-  if (e.key === 'ArrowDown') {
+  if (e.key === 'Escape' || isPaletteShortcut(e)) {
     e.preventDefault();
-    if (list.length) searchIdx.value = (searchIdx.value + 1) % list.length;
+    if (!e.repeat) closeSearch();
     return;
   }
-  if (e.key === 'ArrowUp') {
+  const onInput = e.target === searchInputRef.value;
+  if (!onInput && e.target !== dialog.querySelector('.ss-it.on')) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
-    if (list.length) searchIdx.value = (searchIdx.value - 1 + list.length) % list.length;
-    return;
-  }
-  if (e.key === 'Enter') {
+    if (!searchResults.value.length) return;
+    searchIdx.value = nextFocusIndex(searchIdx.value, searchResults.value.length, e.key === 'ArrowUp');
+    void nextTick(() => {
+      const current = dialog.querySelector<HTMLElement>('.ss-it.on');
+      if (!onInput) current?.focus({ preventScroll: true });
+      current?.scrollIntoView({ block: 'nearest' });
+    });
+  } else if (onInput && e.key === 'Enter') {
     e.preventDefault();
-    const hit = list[searchIdx.value];
+    const hit = searchResults.value[searchIdx.value];
     if (hit) chooseSearch(hit);
   }
 }
 function highlightRow(id: string) {
   if (foundTimer) window.clearTimeout(foundTimer);
   document.querySelectorAll('.set-found').forEach((el) => el.classList.remove('set-found'));
-  const el = document.querySelector(`[data-set-row="${id}"]`);
+  const el = document.querySelector<HTMLElement>(`[data-set-row="${id}"]`);
   if (!el) return;
   el.classList.add('set-found');
+  // 只定位容器，不能把回车交给行内的开关、改密或清空按钮。
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'center' });
   foundTimer = window.setTimeout(() => el.classList.remove('set-found'), 2200);
 }
 function chooseSearch(r: SettingsSearchEntry) {
-  closeSearch();
+  closeSearch(false);
   // 搜索索引里的条目现在都指向设置内分节（旧的外跳地址 to 已删），不会再离开设置壳
   if (!isSettingsSection(r.section)) return;
   goSection(r.section);
   void nextTick(() => {
-    window.setTimeout(() => highlightRow(r.id), 30);
+    if (section.value === r.section && !searchOpen.value && document.activeElement === document.body) highlightRow(r.id);
   });
 }
 function onSearchHotkey(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Escape' && mobileNavOpen.value) {
     closeMobileNav();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault();
-    if (searchOpen.value) closeSearch();
-    else openSearch();
-  }
+  if (!isPaletteShortcut(e)) return;
+  e.preventDefault();
+  if (e.repeat || retentionDrawerOpen.value) return;
+  const layer = document.activeElement?.closest('[aria-modal="true"], [role="dialog"], [role="menu"]');
+  if (layer && layer !== mobileNavPanelRef.value) return;
+  if (mobileNavOpen.value) openSearchFromMobile();
+  else openSearch();
 }
 
 /* ---------- 挂载 ---------- */
@@ -1650,6 +1699,8 @@ onBeforeUnmount(() => {
 
 
 <style lang="scss" scoped>
+@use '@/components/Assistant/search-focus';
+
 /* 与工作台同一套令牌：底色 / 面板 / 文字都走 ZCode 令牌（明暗自动跟），1px 边、圆角 8/10、无阴影。
    尺寸照板里已过审的 A3 1:1 模拟：顶栏 48 / 子导航 264 / 列表 360 / 行 50；字号走令牌档位，
    个别 10 / 11px 的小标签是改版前就有的，登记在令牌基线里。 */
@@ -2720,6 +2771,9 @@ onBeforeUnmount(() => {
   transition:
     box-shadow 0.2s,
     background-color 0.2s;
+}
+.ss-dialog :is(.ss-input, .ss-esc, .ss-it):focus-visible {
+  @include search-focus.ring;
 }
 .ss-mask {
   position: fixed;

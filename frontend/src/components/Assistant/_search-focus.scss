@@ -1,0 +1,9 @@
+// 两处搜索均用原生输入框。全局样式强制移除了输入框轮廓，工作台主题主色也可能是黑色。
+@mixin ring {
+  outline: 2px solid #3478dc !important;
+  outline-offset: 2px;
+
+  &[role='option'] {
+    outline-offset: -2px;
+  }
+}

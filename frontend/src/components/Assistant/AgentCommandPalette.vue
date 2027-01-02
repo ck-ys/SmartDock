@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
-    <div v-if="modelValue" class="acp-mask" @mousedown.self="close">
-      <div class="acp-panel" role="dialog" aria-modal="true" aria-label="搜索会话或命令" @keydown.esc.stop.prevent="close">
+    <div v-if="modelValue" class="acp-mask" @mousedown.self.prevent="close">
+      <div class="acp-panel" role="dialog" aria-modal="true" aria-label="搜索会话或命令" @keydown.stop="onPanelKey" @mousedown="keepFocus">
         <div class="acp-hd">
           <IconSpan name="search" :size="16" />
           <input
@@ -17,12 +17,8 @@
             aria-controls="acp-listbox"
             :aria-activedescendant="activeOptionId"
             autocomplete="off"
-            @keydown.down.prevent="moveActive(1)"
-            @keydown.up.prevent="moveActive(-1)"
-            @keydown.enter.prevent="selectActive"
-            @keydown.esc.stop.prevent="close"
           />
-          <span class="acp-esc">Esc 关闭</span>
+          <button type="button" class="acp-esc" @click="close">Esc 关闭</button>
         </div>
 
         <div id="acp-listbox" ref="bodyRef" class="acp-body" role="listbox" aria-label="搜索结果">
@@ -36,7 +32,8 @@
               :class="{ on: activeIndex === idx }"
               role="option"
               :aria-selected="activeIndex === idx"
-              @mousemove="activeIndex = idx"
+              :tabindex="activeIndex === idx ? 0 : -1"
+              @mousemove="hoverItem(idx)"
               @click="runCommand(cmd)"
             >
               <IconSpan class="acp-ico" :name="cmd.icon" :size="16" />
@@ -55,7 +52,8 @@
               :class="{ on: activeOffset + i === activeIndex }"
               role="option"
               :aria-selected="activeOffset + i === activeIndex"
-              @mousemove="activeIndex = activeOffset + i"
+              :tabindex="activeOffset + i === activeIndex ? 0 : -1"
+              @mousemove="hoverItem(activeOffset + i)"
               @click="pickConversation(c)"
             >
               <IconSpan class="acp-ico" name="message" :size="16" />
@@ -94,14 +92,10 @@ import { listConversations, type AssistantConversation } from '@/api/smartdock/a
 import { useUserStore } from '@/store/modules/user';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import { displayTitle } from '@/utils/assistantTitle';
+import { subscribeScopeChange } from '@/utils/scopeContext';
 import { relTime } from './time';
-import {
-  buildWorkspaceCommands,
-  filterPaletteCommands,
-  filterPaletteConversations,
-  isPaletteShortcut,
-  type PaletteCommand
-} from './agentPalette';
+import { nextFocusIndex } from './workspaceLayout';
+import { buildWorkspaceCommands, filterPaletteCommands, filterPaletteConversations, isPaletteShortcut, type PaletteCommand } from './agentPalette';
 
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{
@@ -137,12 +131,22 @@ const convItems = computed(() => filterPaletteConversations(convs.value, keyword
 const activeOffset = computed(() => commandItems.value.length);
 const flatCount = computed(() => commandItems.value.length + convItems.value.length);
 /** DSFlash D-21：combobox 的 aria-activedescendant 指向当前高亮项（与选项 id 同一套扁平序号） */
-const activeOptionId = computed(() => (flatCount.value > 0 ? `acp-opt-${activeIndex.value}` : undefined));
+const activeOptionId = computed(() => (activeIndex.value >= 0 && activeIndex.value < flatCount.value ? `acp-opt-${activeIndex.value}` : undefined));
+const optionKeys = computed(() => [...commandItems.value.map((cmd) => `command:${cmd.key}`), ...convItems.value.map((c) => `conversation:${c.id}`)]);
 const loadingText = computed(() => (keyword.value.trim() ? '正在搜索会话…' : '正在读取最近任务…'));
 
 let seq = 0;
+let queryTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelQuery() {
+  seq++;
+  if (queryTimer) clearTimeout(queryTimer);
+  queryTimer = null;
+}
+
 async function loadConversationsForQuery() {
-  const mySeq = ++seq;
+  cancelQuery();
+  const mySeq = seq;
+  if (failedConvs.value) inputRef.value?.focus();
   loadingConvs.value = true;
   failedConvs.value = false;
   const q = keyword.value.trim();
@@ -178,17 +182,34 @@ function dateLabel(t?: string): string {
 
 let skipKeywordWatch = false;
 let previousFocus: HTMLElement | null = null;
+let focusVersion = 0;
 
-/** DSFlash D-21：关闭后把焦点还给打开前的触发元素（已卸载或不可聚焦就放弃） */
+// 浏览器后退或切换账号时，旧弹窗和仍在等待导航结果的回焦操作一起失效。
+function discardSearch() {
+  focusVersion++;
+  previousFocus = null;
+  if (props.modelValue) close();
+}
+watch(router.currentRoute, discardSearch);
+const offScopeChange = subscribeScopeChange(discardSearch);
+
+/** 取消时优先回到原入口。切换屏幕尺寸后入口可能已隐藏或卸载。 */
 function restoreFocus() {
   const target = previousFocus;
   previousFocus = null;
-  if (!target) {
-    return;
-  }
+  if (target) focusAfterClose(target);
+}
+
+function focusAfterClose(target: HTMLElement, version = focusVersion) {
   nextTick(() => {
+    if (version !== focusVersion || props.modelValue || document.activeElement !== document.body) return;
     if (target.isConnected && typeof target.focus === 'function') {
       target.focus();
+    }
+    const workspace = document.querySelector('.ws-in-agent');
+    for (const selector of ['.ag-search', '.main .side-toggle', '.main .dcs-comp textarea', '.side-reopen-btn']) {
+      if (document.activeElement !== document.body) return;
+      workspace?.querySelector<HTMLElement>(selector)?.focus();
     }
   });
 }
@@ -197,13 +218,13 @@ watch(
   () => props.modelValue,
   (open) => {
     if (!open) {
+      cancelQuery();
+      convs.value = [];
       restoreFocus();
       return;
     }
-    previousFocus =
-      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    focusVersion++;
+    previousFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (keyword.value !== '') {
       skipKeywordWatch = true;
       keyword.value = '';
@@ -215,28 +236,30 @@ watch(
   { immediate: true }
 );
 
-let queryTimer: ReturnType<typeof setTimeout> | null = null;
 watch(keyword, () => {
   if (skipKeywordWatch) {
     skipKeywordWatch = false;
     return;
   }
-  activeIndex.value = 0;
-  if (!props.modelValue) {
-    return;
-  }
-  if (queryTimer) {
-    clearTimeout(queryTimer);
-  }
-  queryTimer = setTimeout(() => {
-    queryTimer = null;
-    void loadConversationsForQuery();
-  }, 180);
+  if (!props.modelValue) return;
+  cancelQuery();
+  loadingConvs.value = true;
+  failedConvs.value = false;
+  queryTimer = setTimeout(loadConversationsForQuery, 180);
 });
 
-watch(flatCount, (n) => {
-  if (activeIndex.value >= n) {
+// 刷新时按身份保留当前项。原项消失就清掉选择，不能让回车打开同一位置的新项。
+watch([optionKeys, keyword], ([keys, text], [previous, oldText]) => {
+  if (!props.modelValue) return;
+  if (text !== oldText) {
     activeIndex.value = 0;
+    return;
+  }
+  const current = previous[activeIndex.value];
+  if (!current) return;
+  activeIndex.value = keys.indexOf(current);
+  if (bodyRef.value?.querySelector('.acp-item:focus')) {
+    nextTick(() => (activeIndex.value < 0 ? inputRef.value : currentItem())?.focus());
   }
 });
 
@@ -248,35 +271,86 @@ function open() {
   emit('update:modelValue', true);
 }
 
-function moveActive(step: number) {
-  const total = flatCount.value;
-  if (!total) {
+function currentItem() {
+  return bodyRef.value?.querySelector<HTMLElement>('.acp-item.on');
+}
+
+function hoverItem(index: number) {
+  if (!bodyRef.value?.querySelector('.acp-item:focus')) activeIndex.value = index;
+}
+
+function keepFocus(e: MouseEvent) {
+  if (!(e.target instanceof Element && e.target.closest('input, button'))) e.preventDefault();
+}
+
+function onPanelKey(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const panel = e.currentTarget as HTMLElement;
+    const order = Array.from(panel.querySelectorAll<HTMLElement>('.acp-input, .acp-esc, .acp-item.on, .acp-retry'));
+    const index = order.findIndex((item) => item === document.activeElement);
+    order[nextFocusIndex(index, order.length, e.shiftKey)]?.focus();
     return;
   }
-  activeIndex.value = (activeIndex.value + step + total) % total;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    close();
+  } else if (e.target === inputRef.value || e.target === currentItem()) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (e.key === 'ArrowDown') moveActive(1);
+      else moveActive(-1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      selectActive();
+    }
+  }
+}
+
+function moveActive(step: number) {
+  if (!flatCount.value) return;
+  const onResult = document.activeElement === currentItem();
+  activeIndex.value = nextFocusIndex(activeIndex.value, flatCount.value, step < 0);
   nextTick(() => {
-    bodyRef.value?.querySelector<HTMLElement>('.acp-item.on')?.scrollIntoView({ block: 'nearest' });
+    const item = currentItem();
+    if (onResult) item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: 'nearest' });
   });
 }
 
-function runCommand(cmd: PaletteCommand) {
+async function runCommand(cmd: PaletteCommand) {
+  const target = previousFocus;
+  previousFocus = null;
   close();
   if (cmd.action.type === 'new-task') {
     emit('new-task');
     return;
   }
-  router.push(cmd.action.to).catch(() => {
-    /* 重复点击当前路由时 vue-router 会 reject，这里静默处理 */
-  });
+  // 等待导航时，点空白或按键也可能让焦点仍留在 body。此时尊重用户的新操作。
+  const version = focusVersion;
+  const cancelReturn = () => focusVersion++;
+  const pending = new AbortController();
+  const options = { capture: true, signal: pending.signal };
+  window.addEventListener('pointerdown', cancelReturn, options);
+  window.addEventListener('keydown', cancelReturn, options);
+  try {
+    const failed = await router.push(cmd.action.to).catch(() => true);
+    if (failed && target) focusAfterClose(target, version);
+  } finally {
+    pending.abort();
+  }
 }
 
 function pickConversation(c: AssistantConversation) {
+  previousFocus = null;
   close();
   emit('open-conversation', c);
 }
 
 function selectActive() {
   const i = activeIndex.value;
+  if (i < 0) return;
   if (i < commandItems.value.length) {
     runCommand(commandItems.value[i]);
     return;
@@ -289,10 +363,14 @@ function selectActive() {
 
 /** 捕获阶段监听：输入框聚焦时也先拿到 Cmd/Ctrl+K，preventDefault 压掉浏览器默认搜索栏 */
 function onWindowKeydown(event: KeyboardEvent) {
-  if (!isPaletteShortcut(event)) {
+  if (event.isComposing || event.keyCode === 229 || !isPaletteShortcut(event)) {
     return;
   }
   event.preventDefault();
+  if (event.repeat) return;
+  // 手机侧栏本身是入口。添加等浮层打开后，焦点也可能留在触发按钮上。
+  const layer = document.activeElement?.closest('[aria-modal="true"], [role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"]');
+  if (layer && !layer.matches('.acp-panel, .side')) return;
   if (props.modelValue) {
     close();
   } else {
@@ -306,13 +384,15 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown, true);
-  if (queryTimer) {
-    clearTimeout(queryTimer);
-  }
+  offScopeChange();
+  focusVersion++;
+  cancelQuery();
 });
 </script>
 
 <style lang="scss" scoped>
+@use './search-focus';
+
 /* 调色板走全局 / 工作台令牌（--app-* / --el-*），亮暗主题自动跟随 */
 .acp-mask {
   position: fixed;
@@ -368,9 +448,19 @@ onBeforeUnmount(() => {
 
 .acp-esc {
   flex: none;
-  color: var(--app-faint);
+  padding: 3px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  background: var(--app-raised);
+  color: var(--app-text);
+  font: inherit;
   font-size: 12px;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.acp-panel :is(.acp-input, .acp-esc, .acp-item, .acp-retry):focus-visible {
+  @include search-focus.ring;
 }
 
 .acp-body {
@@ -404,10 +494,6 @@ onBeforeUnmount(() => {
 
   &.on {
     background: var(--app-raised);
-  }
-  &:focus-visible {
-    outline: 2px solid var(--el-color-primary);
-    outline-offset: -2px;
   }
 }
 

@@ -1763,13 +1763,30 @@ function openArchivePage() {
 /** Q7：面板「新任务」→ 与左栏新任务同一入口（含草稿 / 中断确认与子页切回） */
 async function onPaletteNewTask() {
   paletteOpen.value = false;
-  await onNewSession();
+  await onNewSession({ focusChat: true });
 }
 
 /** Q7：面板选中会话 → 与侧栏点会话同一打开路径（子页先切回 /agent） */
 async function onPaletteOpenConversation(c: AssistantConversation) {
   paletteOpen.value = false;
-  await openConversation(c, { navigate: true });
+  await openConversation(c, { navigate: true, focusChat: true });
+}
+
+// 等待会话时，用户可能已重新打开搜索、切到子页，或又把焦点移回了同一个按钮。
+let paletteFocusVersion = 0;
+// 在捕获阶段记录操作。等到冒泡时，确认草稿的同一次回车可能已经触发了会话加载。
+function cancelPaletteFocus() {
+  paletteFocusVersion++;
+}
+watch([paletteOpen, subView], ([open, away], [, wasAway]) => {
+  if (open || (away && !wasAway)) cancelPaletteFocus();
+});
+function focusPaletteChat(version: number) {
+  void nextTick(() => {
+    if (version !== paletteFocusVersion || subView.value || paletteOpen.value || sideOpen.value) return;
+    const active = document.activeElement;
+    if (active === document.body || active?.matches('.side-toggle')) composerRef.value?.focus();
+  });
 }
 
 /** 列表视图：置顶优先 → 今天/昨天/更早；归档独立折叠
@@ -3262,7 +3279,7 @@ function backToChat() {
   void ensureChatView(true);
 }
 
-async function onNewSession(payload?: { folderId?: string | null }) {
+async function onNewSession(payload?: { folderId?: string | null; focusChat?: boolean }) {
   if (!(await interruptGuard.proceed('new'))) {
     return;
   }
@@ -3271,6 +3288,8 @@ async function onNewSession(payload?: { folderId?: string | null }) {
     return;
   }
   // 子页主区渲染的是 router-view，不先切回 /agent 的话状态重置了、画面却还停在子页
+  // 确认框中的点击和按键属于本次选择。只在确认后开始判断用户是否已移开焦点。
+  const focusVersion = paletteFocusVersion;
   await ensureChatView(true);
   // 新任务继承规则（契约 §8）：显式带 folderId 优先；否则继承当前打开会话的项目（仅未归档）；
   // 否则空白草稿。普通任务 / 已归档项目 / 找不到项目都不继承。
@@ -3301,6 +3320,7 @@ async function onNewSession(payload?: { folderId?: string | null }) {
   // 搜索词一起清：不清的话新会话列表会被上一次的关键字过滤，用户以为会话没了
   kw.value = '';
   folderWorkspace.startDraft(nextFolderId);
+  if (payload?.focusChat) focusPaletteChat(focusVersion);
 }
 
 /** 列表分页（AU-19）：后端 clamp pageSize=100，此前只拉 50 条弃 total——
@@ -3519,7 +3539,7 @@ function openFromList(c: AssistantConversation) {
 /** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3）
  *  opts.skipDraftGuard：程序自动打开刚新建的任务（上传完成）时跳过草稿确认——草稿文字跟着带进新任务
  *  opts.navigate=true 表示左侧列表的显式点击，子页下要先切回 /agent；静默恢复保持 false。 */
-async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean; navigate?: boolean } = {}) {
+async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean; navigate?: boolean; focusChat?: boolean } = {}) {
   // Q10-03：切到别的会话时先关输入区弹层（同会话重开不关）
   if (c.threadId !== state.threadId || c.id !== selectedId.value) {
     composerRef.value?.closeAllPops?.();
@@ -3527,19 +3547,23 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
   // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"
   if (c.id === 'tmp') {
+    const focusVersion = paletteFocusVersion;
     await ensureChatView(!!opts.navigate);
     sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
+    if (opts.focusChat) focusPaletteChat(focusVersion);
     return;
   }
   // 业务批10 #2 P1：点开"正在生成的当前会话"不掐流——stop+重放会把消息区替换成 DB 快照，
   // 正在生成的部分丢失、尾部转圈直到收割；同 threadId 在飞时只对齐选中态，本地流继续播
   if (state.sending && state.threadId === c.threadId) {
+    const focusVersion = paletteFocusVersion;
     await ensureChatView(!!opts.navigate);
     sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
+    if (opts.focusChat) focusPaletteChat(focusVersion);
     return;
   }
   // B1：生成中切到别的会话先确认；取消则不改选中、不停流、不离开当前视图
@@ -3553,6 +3577,7 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     return;
   }
   // 显式点击的会话要回聊天主区；设置页往返/轮询/刷新自动恢复只更新数据，不跳离子页
+  const focusVersion = paletteFocusVersion;
   await ensureChatView(!!opts.navigate);
   // 手机端选完会话即收起历史抽屉，主对话区全宽
   sideOpen.value = false;
@@ -3607,6 +3632,7 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     if (c.running) {
       watchPageRemote(c);
     }
+    if (opts.focusChat) focusPaletteChat(focusVersion);
   } catch {
     // E-4：加载失败回滚到打开前的选中态（threadId 从未切过，回滚后左栏/消息区重新对齐）
     if (!cancelled && isScopeEpochCurrent(epoch) && openingGuard.fail(mySeq)) {
@@ -3982,7 +4008,8 @@ watch(sideOpen, async (open) => {
   await nextTick();
   if (open) {
     sideEl.value?.querySelector<HTMLElement>('.side-close')?.focus();
-  } else {
+  } else if (!mainRef.value?.contains(document.activeElement)) {
+    // 从侧栏搜索并新建任务时，聊天框可能已经接管焦点。
     document.querySelector<HTMLElement>('.dcs-as-session .side-toggle')?.focus();
   }
 });
@@ -3990,12 +4017,16 @@ onMounted(() => {
   nowTimer = setInterval(() => {
     nowTick.value = Date.now();
   }, 60_000);
+  document.addEventListener('keydown', cancelPaletteFocus, true);
+  document.addEventListener('pointerdown', cancelPaletteFocus, true);
   document.addEventListener('keydown', onPageEsc);
   document.addEventListener('keydown', onFindShortcut);
   document.addEventListener('pointerdown', onDocPointerDown);
   mqMobile.addEventListener('change', syncMobile);
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', cancelPaletteFocus, true);
+  document.removeEventListener('pointerdown', cancelPaletteFocus, true);
   document.removeEventListener('keydown', onPageEsc);
   document.removeEventListener('keydown', onFindShortcut);
   document.removeEventListener('pointerdown', onDocPointerDown);
