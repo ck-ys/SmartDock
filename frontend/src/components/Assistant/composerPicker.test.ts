@@ -211,3 +211,60 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     expect(alert).not.toContain('#b91c1c');
   });
 });
+
+describe('工作台窄屏输入行', () => {
+  const css = SRC.slice(SRC.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const tools = css.match(/\.brow\.workspace-tools\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+  it('只让工作台的型号给发送按钮腾出空间，其他宿主保留原有手机规则', () => {
+    expect(SRC).toContain('class="brow" :class="{ \'workspace-tools\': agentWorkspace }"');
+    expect(css).toMatch(/\.combowrap\s*\{[^}]*flex: 0 1 auto;[^}]*min-width: 0;/);
+    expect(css).toMatch(/@media \(max-width: 640px\)\s*\{\s*\.brow:not\(\.workspace-tools\) \.combowrap\s*\{\s*flex-shrink: 0;/);
+    expect(css).not.toMatch(/\.brow(?:\.workspace-tools)? \.combowrap\s*\{[^}]*flex-shrink: 0;/);
+    expect(tools).toMatch(/\.combo-pill\s*\{[^}]*min-width: 0;[^}]*max-width: 100%;/);
+    expect(css).toMatch(/@container \(max-width: 300px\)\s*\{\s*\.brow\.workspace-tools \.combo-pill\s*\{\s*padding-inline: 1px;\s*gap: 1px;/);
+    // 文件栏拉满与 360 宽手机都可能只剩 302px，只有前者需要进一步收紧。
+    expect(css).toMatch(/@container \(max-width: 320px\)\s*\{\s*\.has-fp \.brow\.workspace-tools \.combo-pill\s*\{\s*padding-inline: 1px;\s*gap: 1px;/);
+  });
+
+  it('双栏临界宽度为特殊首字留空间，不缩小发送按钮', () => {
+    expect(css).toMatch(/@container \(max-width: 324px\)\s*\{\s*\.has-fp \.brow\.workspace-tools\s*\{\s*gap: 1px;/);
+  });
+
+  it('工作台缩屏时跟随可见区，离开输入区后解除监听', () => {
+    expect(SRC).toContain("viewport?.addEventListener('resize', syncToolVisibility)");
+    expect(SRC).toContain("viewport?.removeEventListener('resize', syncToolVisibility)");
+    expect(SRC).toContain('main.scrollTop += overflow');
+  });
+
+  it('Esc 收起焦点和悬停卡片，上翻避开输入区', () => {
+    expect(SRC).toContain("'ctx-dismissed': ctxDismissed");
+    expect(tools).toMatch(/&\.ctx-dismissed \.ctxpop\s*\{\s*display: none;/);
+    expect(tools).toContain('var(--ctx-above-input)');
+    expect(SRC).toContain("rootEl.value?.querySelector('.attbar') ?? btn.closest('.box')");
+    expect(SRC).toContain('anchorEl?.getBoundingClientRect().top ?? r.top');
+  });
+
+  it('型号入口保持单行，面板内可选和只读的长型号均可换行', () => {
+    expect(css).toMatch(/\.bpill\.mpill \.tlabel\s*\{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+    expect(tools).toMatch(/\.zmrow \.mn,\s*\.zro\s*\{\s*white-space: normal;\s*overflow-wrap: anywhere;/);
+    expect(SRC).toContain('const clip = nearestClipBox(pill)');
+    expect(SRC).toContain('maxHeight: `${comboMaxHeight}px`');
+    // 厂商子栏不能取消主栏滚动，否则矮屏的思考滑杆会露在面板外，误接点按。
+    expect(SRC).toMatch(/class="zpicker-main" :class="\{ 'scroll-picker': agentWorkspace && comboMaxHeight < 240 \}"/);
+    expect(tools).toMatch(/&\.scroll-picker\s*\{[^}]*overflow-y: auto;[^}]*\.zmlist\s*\{\s*max-height: none;/);
+    expect(SRC).toContain("viewport?.addEventListener('resize', syncComboDir)");
+    expect(SRC).toContain("viewport?.removeEventListener('resize', syncComboDir)");
+    expect(tools).toMatch(/\.zpicker-main\s*\{[^}]*flex-direction: column;\s*> :not\(\.zmlist\)\s*\{\s*flex-shrink: 0;/);
+  });
+
+  it('加深工作台底环，保留用量前景和警示点，窄屏卡片两侧预留边距', () => {
+    expect(tools).toMatch(/\.ring-btn\s*\{\s*background: var\(--color-surface-hover/);
+    expect(tools).toMatch(/\.cring \.cr-bg\s*\{\s*stroke: var\(--color-foreground-subtle[^;]*;\s*opacity: 1;/);
+    expect(SRC).toContain('class="cr-bg" :style="agentWorkspace && ctxHasUsage ? { opacity: 0.35 } : undefined"');
+    expect(tools).not.toMatch(/\.cr-fg|\.qdot/);
+    expect(SRC).toContain('class="cr-fg" :style="ringFgStyle"');
+    expect(SRC).toContain('v-if="quotaBadge" class="qdot" :class="quotaBadge"');
+    expect(tools).toMatch(/\.ctxpop\s*\{\s*max-width: calc\(100vw - 24px\);/);
+  });
+});

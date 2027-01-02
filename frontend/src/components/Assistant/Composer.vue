@@ -248,7 +248,7 @@
         @compositionend="onCompositionEnd"
         @keydown="onKey"
       />
-      <div class="brow">
+      <div class="brow" :class="{ 'workspace-tools': agentWorkspace }">
         <!-- Q12：+ 面板（资料/技能/快捷能力/引用，数据驱动分组） -->
         <button ref="addBtnRef" class="btool bicon" type="button" aria-label="添加" aria-haspopup="dialog" :aria-expanded="addOpen" title="添加资料与技能" @click="toggleAddPop()">
           <IconSpan name="plus" :size="15" />
@@ -307,17 +307,18 @@
         <button
           ref="ctxRingEl"
           class="btool ring-btn"
-          :class="{ 'ctx-open': ringCardOpen }"
+          :class="{ 'ctx-open': ringCardOpen, 'ctx-dismissed': ctxDismissed }"
+          :style="agentWorkspace ? ctxBounds : undefined"
           :aria-label="ringAria"
           :aria-expanded="ringCardOpen"
           title="会话状态（悬停或点击看明细）"
           @click="toggleRingCard"
-          @mouseenter="primeCtxBreakdown"
-          @focusin="primeCtxBreakdown"
+          @mouseenter="previewRingCard"
+          @focusin="previewRingCard"
         >
           <span class="ringwrap">
             <svg class="cring" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" class="cr-bg" />
+              <circle cx="12" cy="12" r="9" class="cr-bg" :style="agentWorkspace && ctxHasUsage ? { opacity: 0.35 } : undefined" />
               <circle cx="12" cy="12" r="9" class="cr-fg" :style="ringFgStyle" />
             </svg>
             <span v-if="quotaBadge" class="qdot" :class="quotaBadge" />
@@ -626,6 +627,7 @@
           ref="pickerRef"
           class="autopop tpop mpop zpicker"
           :class="{ below: comboBelow }"
+          :style="agentWorkspace ? { maxHeight: `${comboMaxHeight}px` } : undefined"
           role="dialog"
           aria-label="模型选择器"
           @click.stop
@@ -633,6 +635,7 @@
           @keydown.down.stop.prevent="moveModel(1)"
           @keydown.up.stop.prevent="moveModel(-1)"
         >
+          <div class="zpicker-main" :class="{ 'scroll-picker': agentWorkspace && comboMaxHeight < 240 }">
             <template v-if="choiceOn">
               <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
               <button
@@ -752,8 +755,9 @@
                 <div v-if="effortHover >= 0" class="zhint" :style="{ left: effortHintLeft }">{{ THINK[effortHover].label }}</div>
               </div>
             </div>
+          </div>
 
-            <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
+          <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
             <div
               v-if="providerMenuOpen && choiceOn"
               class="zsub"
@@ -1008,7 +1012,7 @@ import { composeSendTextWithQuotes, removeFileQuoteAt, splitLeadingFileQuotes, u
 import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
 import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT } from '@/components/BillingClosedNotice/billingNotice';
-import { ctxPopShift } from './ctxPopGeometry';
+import { CTX_POP_MARGIN, ctxPopShift } from './ctxPopGeometry';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { threadHeaders } from '@/api/smartdock/assistant/threadHeaders';
@@ -2535,6 +2539,17 @@ const ctxCachePct = computed<number | null>(() => {
    会话页输入框沉底，向下弹 84% 掉出屏幕（修后取证 top845/bottom1162@900 视口）——
    而会话页没有 H1 可压，向上弹正合适。谁够用用谁，都不够选宽的一侧。 */
 const ctxPopUp = ref(false);
+const ctxBounds = ref<Record<string, string>>({});
+const ctxDismissed = ref(false);
+
+function previewRingCard() {
+  ctxDismissed.value = false;
+  primeCtxBreakdown();
+}
+
+function ringPreviewVisible() {
+  return props.agentWorkspace && !ctxDismissed.value && !!ctxRingEl.value?.matches(':hover, :focus-visible');
+}
 /** 状态浮层的横向位移（px）；0 = 不动。手机档圆环贴近屏幕左缘时右移，见 syncCtxPopDir */
 const ctxPopShiftX = ref(0);
 function syncCtxPopDir() {
@@ -2545,13 +2560,29 @@ function syncCtxPopDir() {
     return;
   }
   const r = btn.getBoundingClientRect();
-  const below = window.innerHeight - r.bottom - 8;
-  const above = r.top - 8;
+  const viewport = props.agentWorkspace ? window.visualViewport : null;
+  const top = viewport?.offsetTop ?? 0;
+  const bottom = top + (viewport?.height ?? window.innerHeight);
+  const clip = props.agentWorkspace ? nearestClipBox(btn) : { top: 0, bottom };
+  // 附件条在输入框上方，上翻时要为整块待发内容留出空间。
+  const anchorEl = props.agentWorkspace ? rootEl.value?.querySelector('.attbar') ?? btn.closest('.box') : null;
+  const anchor = anchorEl?.getBoundingClientRect().top ?? r.top;
+  const below = Math.min(bottom, clip.bottom) - r.bottom - 8;
+  const above = anchor - Math.max(top, clip.top) - 8;
   const need = 390; // 实测满配 339px（七段+记忆单列后最多再加一行 ≈363），留余量
   ctxPopUp.value = below >= need ? false : above >= need ? true : above > below;
-  // 手机档圆环贴近屏幕左缘：卡片右缘锚在圆环上、宽 300，左半截会探出屏幕被裁掉——
-  // 整体右移到离左缘 12px（390 真机修前 x=-130；纯函数在 ctxPopGeometry）
+  if (props.agentWorkspace) {
+    ctxBounds.value = {
+      '--ctx-above-input': `${r.bottom - anchor + 8}px`,
+      '--ctx-room': `${Math.max(0, ctxPopUp.value ? above : below)}px`
+    };
+  }
   ctxPopShiftX.value = ctxPopShift(r.right, window.innerWidth);
+  // 窄屏工作台的卡片会缩到视口内，两侧各留 12px，不能按原宽继续右移。
+  if (props.agentWorkspace) {
+    const maxShift = Math.round(window.innerWidth - CTX_POP_MARGIN - r.right);
+    ctxPopShiftX.value = Math.min(ctxPopShiftX.value, maxShift);
+  }
 }
 /* 悬停也开浮层（纯 CSS），mouseenter 先行拉数；点击常开态再触发也无妨（有缓存守卫） */
 const ctxPrimeLoading = ref(false);
@@ -2604,22 +2635,55 @@ watch(
 const ctxPopEl = ref<HTMLElement | null>(null);
 const ctxRingEl = ref<HTMLElement | null>(null);
 /** 最近一个会裁切子元素的祖先（抽屉 / 消息列），没有就按视口 */
-function nearestClipBox(el: HTMLElement): { left: number; right: number } {
+function nearestClipBox(el: HTMLElement) {
   let p = el.parentElement;
   while (p && p !== document.body) {
     const cs = getComputedStyle(p);
     if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
       const r = p.getBoundingClientRect();
       if (r.width > 0) {
-        return { left: r.left, right: r.right };
+        return r;
       }
     }
     p = p.parentElement;
   }
-  return { left: 0, right: window.innerWidth };
+  return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
 }
+// 键盘可能只缩小 visualViewport。只在编辑或选型号时移动当前工作台，不滚动外层页面。
+watch(taRef, (ta, _, onCleanup) => {
+  const main = ta?.closest<HTMLElement>('.main');
+  if (!props.agentWorkspace || !ta || !main) return;
+  const viewport = window.visualViewport;
+  function syncToolVisibility() {
+    if (!ta || !main || !main.offsetHeight) return;
+    const bottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight);
+    const editing = focused.value || comboPopOpen.value;
+    const inset = editing && viewport?.scale === 1 ? Math.max(0, window.innerHeight - bottom) : 0;
+    // 会话页底部固定，空白新任务则能在主栏内滚动。
+    main.style.maxHeight = inset && main.classList.contains('ag-has-turns') ? `${bottom - main.getBoundingClientRect().top}px` : '';
+    const row = ta.nextElementSibling;
+    if (editing && row && main.classList.contains('ag-empty')) {
+      const overflow = row.getBoundingClientRect().bottom + 13 - Math.min(bottom, main.getBoundingClientRect().bottom);
+      if (overflow > 0) main.scrollTop += overflow;
+    }
+    if (ringCardOpen.value || ringPreviewVisible()) syncCtxPopDir();
+  }
+  const unwatch = watch([focused, draft, comboPopOpen], syncToolVisibility, { flush: 'post' });
+  window.addEventListener('resize', syncToolVisibility);
+  viewport?.addEventListener('resize', syncToolVisibility);
+  viewport?.addEventListener('scroll', syncToolVisibility);
+  onCleanup(() => {
+    unwatch();
+    window.removeEventListener('resize', syncToolVisibility);
+    viewport?.removeEventListener('resize', syncToolVisibility);
+    viewport?.removeEventListener('scroll', syncToolVisibility);
+    main.style.maxHeight = '';
+  });
+});
+
 function toggleRingCard() {
   ringCardOpen.value = !ringCardOpen.value;
+  ctxDismissed.value = props.agentWorkspace && !ringCardOpen.value;
   if (ringCardOpen.value) {
     // 旧页 Q15=1：每次打开都从「首屏两行」起——上次展开过的明细不该自己又冒出来
     ctxDetailOpen.value = false;
@@ -4241,12 +4305,41 @@ function toggleAutoPop() {
 }
 /** 批 A Q9：合成键唯一入口；Q12 用真实空间判断上下翻转 */
 const comboBelow = ref(false);
+const comboMaxHeight = ref(0);
 function syncComboDir() {
   const pill = comboTriggerRef.value;
   if (!pill) return;
-  const rect0 = pill.getBoundingClientRect();
-  comboBelow.value = choosePopupSide(rect0.top, window.innerHeight - rect0.bottom) === 'below';
+  const rect = pill.getBoundingClientRect();
+  if (!props.agentWorkspace) {
+    comboBelow.value = choosePopupSide(rect.top, window.innerHeight - rect.bottom) === 'below';
+    return;
+  }
+  // 工作台长型号会换行。优先向上放三行型号和档位，空间不够再取较宽裕的一侧。
+  const clip = nearestClipBox(pill);
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop ?? 0;
+  const bottom = top + (viewport?.height ?? window.innerHeight);
+  const header = pill.closest('.main')?.querySelector('.ag-main-hd:not(.is-draft)');
+  const above = rect.top - Math.max(top, clip.top, header?.getBoundingClientRect().bottom ?? 0);
+  const below = Math.min(bottom, clip.bottom) - rect.bottom;
+  comboBelow.value = above < 300 && below > above;
+  comboMaxHeight.value = Math.max(0, (comboBelow.value ? below : above) - 8);
 }
+watch(comboPopOpen, (open, _, onCleanup) => {
+  if (!open || !props.agentWorkspace) return;
+  const main = comboTriggerRef.value?.closest('.main');
+  const viewport = window.visualViewport;
+  main?.addEventListener('scroll', syncComboDir);
+  window.addEventListener('resize', syncComboDir);
+  viewport?.addEventListener('resize', syncComboDir);
+  viewport?.addEventListener('scroll', syncComboDir);
+  onCleanup(() => {
+    main?.removeEventListener('scroll', syncComboDir);
+    window.removeEventListener('resize', syncComboDir);
+    viewport?.removeEventListener('resize', syncComboDir);
+    viewport?.removeEventListener('scroll', syncComboDir);
+  });
+});
 function openComboPop() {
   // Q10/Q11：打开前先量宽并锁死（max(原宽, 8rem)），弹层移出触发钮后布局不抖
   const triggerRect = comboTriggerRef.value?.getBoundingClientRect();
@@ -5125,6 +5218,7 @@ function hasOpenPop(): boolean {
     providerMenuOpen.value ||
     fullRiskOpen.value ||
     ringCardOpen.value ||
+    ringPreviewVisible() ||
     // DSFlash D-20：上下文明细展开也是输入区弹层（closeAllPops 已含），不能由 hasOpenPop 漏项隐式决定
     ctxDetailOpen.value
   );
@@ -5168,6 +5262,11 @@ function escClosePop(): boolean {
   // 五审回修（step5 P1-4）：上下文环卡进 Esc 链
   if (ringCardOpen.value) {
     ringCardOpen.value = false;
+    ctxDismissed.value = props.agentWorkspace;
+    return true;
+  }
+  if (ringPreviewVisible()) {
+    ctxDismissed.value = true;
     return true;
   }
   return false;
@@ -7537,9 +7636,110 @@ html[data-palette='zcode'] .dcs-comp {
   margin-left: auto;
   margin-right: auto;
 }
-/* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词 */
+.zpicker-main {
+  display: contents;
+}
+/* 工作台由模型名让出空间，主按钮和模式、专家入口保持原尺寸。 */
+.brow.workspace-tools {
+  .combo-pill {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ring-btn {
+    background: var(--color-surface-hover, var(--el-fill-color-light));
+
+    .cring .cr-bg {
+      stroke: var(--color-foreground-subtle, var(--dcs-text-secondary));
+      opacity: 1;
+    }
+    .ctxpop {
+      max-width: calc(100vw - 24px);
+      max-height: var(--ctx-room);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+
+      &.up {
+        bottom: var(--ctx-above-input);
+      }
+      > * {
+        flex-shrink: 0;
+      }
+    }
+    &.ctx-dismissed .ctxpop {
+      display: none;
+    }
+  }
+  .zpicker {
+    display: flex;
+    flex-direction: column;
+  }
+  .zpicker-main {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+
+    > :not(.zmlist) {
+      flex-shrink: 0;
+    }
+    /* 矮屏滚动整个主栏。厂商子栏独立定位，打开时也不能让滑杆溢出。 */
+    &.scroll-picker {
+      display: block;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+
+      .zmlist {
+        max-height: none;
+      }
+    }
+  }
+  /* 工具行可以省略，打开后须能辨认仅尾码不同的型号。 */
+  .zmrow .mn,
+  .zro {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+/* 320 宽选中四字专家时，给型号首字和省略号留出空间。 */
+@container (max-width: 300px) {
+  .brow.workspace-tools .combo-pill {
+    padding-inline: 1px;
+    gap: 1px;
+  }
+}
+/* 文件栏收紧规则切换前后都给图标首字和省略号留足宽度。 */
+@container (max-width: 324px) {
+  .has-fp .brow.workspace-tools {
+    gap: 1px;
+  }
+}
+@container (max-width: 300px) {
+  .brow.workspace-tools {
+    gap: 1px;
+  }
+}
+/* 桌面专家名仍保留原来的宽度，极窄时只收紧两颗按钮内部的留白。 */
+@media (min-width: 641px) {
+  @container (max-width: 300px) {
+    .brow.workspace-tools {
+      :deep(.etp-btn) {
+        padding-inline: 2px;
+        gap: 1px;
+      }
+      .btool.bmode {
+        padding-inline: 5px;
+      }
+    }
+  }
+}
+/* 右侧文件栏拉满时，桌面专家名比手机更宽，型号需要多留一字。 */
+@container (max-width: 320px) {
+  .has-fp .brow.workspace-tools .combo-pill {
+    padding-inline: 1px;
+    gap: 1px;
+  }
+}
 @media (max-width: 640px) {
-  .brow .combowrap {
+  .brow:not(.workspace-tools) .combowrap {
     flex-shrink: 0;
   }
   .brow .combowrap .mpill .tlabel {
