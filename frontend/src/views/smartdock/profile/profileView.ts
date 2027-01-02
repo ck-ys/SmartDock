@@ -222,3 +222,47 @@ export const splitAnalyticsBreakdown = <T extends AnalyticsBreakdownLike>(
   });
   return { known, unknown };
 };
+
+export type AnalyticsBreakdownState = 'loading' | 'error' | 'empty' | 'unknown-only' | 'mixed' | 'known';
+
+export interface AnalyticsBreakdownSummary<T extends AnalyticsBreakdownLike = AnalyticsBreakdownLike> {
+  state: AnalyticsBreakdownState;
+  known: Array<T & { label: string; rawLabel: string }>;
+  unknown: Array<T & { label: string; rawLabel: string }>;
+  reason: string;
+  canDrill: boolean;
+}
+
+export const analyticsBreakdownUnknownReason = (type: string): string => {
+  if (type === 'device') return '未识别设备类型，暂时无法按设备类型分组。';
+  if (type === 'browser') return '未识别浏览器，暂时无法按浏览器分组。';
+  return '';
+};
+
+/**
+ * Q4-1：终端 / 浏览器卡的展示状态判定。
+ * 纯未识别（无已识别行、有未识别记录）走 unknown-only；真正零条、读取中、读取失败各有独立状态；
+ * 混合分类保留已识别真行并附未识别原行。后端按原始值分组、各组自行 count(distinct visitor_id)，
+ * 不同未知标签（如 (未知) 与字面 unknown）可能含同一访客，人数不可相加，展示时逐行取原次数/人数。
+ */
+export const summarizeAnalyticsBreakdown = <T extends AnalyticsBreakdownLike>(
+  type: string,
+  rows: T[] | null | undefined,
+  flags: { loading?: boolean; failed?: boolean } = {}
+): AnalyticsBreakdownSummary<T> => {
+  const split = splitAnalyticsBreakdown(type, rows);
+  const list = rows || [];
+  let state: AnalyticsBreakdownState;
+  if (list.length === 0 && flags.loading) state = 'loading';
+  else if (list.length === 0 && flags.failed) state = 'error';
+  else if (split.known.length > 0 && split.unknown.length > 0) state = 'mixed';
+  else if (split.known.length > 0) state = 'known';
+  else if (split.unknown.length > 0) state = 'unknown-only';
+  else state = 'empty';
+  return {
+    state,
+    ...split,
+    reason: analyticsBreakdownUnknownReason(type),
+    canDrill: split.known.length > 0
+  };
+};

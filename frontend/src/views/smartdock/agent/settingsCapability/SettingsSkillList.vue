@@ -76,37 +76,54 @@
       </div>
     </section>
 
-    <!-- 技能详情：成员只读可见；正文按需读取，不把整篇说明书塞进列表 -->
+    <!-- 技能详情：成员只读可见；正文按需读取，默认收进「查看技能正文」，不把整篇说明书塞进列表 -->
     <CapabilityDetailDrawer v-model="detailOpen" :title="detail ? detail.name : '技能详情'">
       <template v-if="detail">
-        <div class="cap-detail-meta">
-          <CapabilityTag :text="skillStatusView(detail).text" :tone="skillStatusView(detail).cls" />
-          <CapabilityTag
-            v-for="tag in skillFlagTags(detail)"
-            :key="tag.text"
-            :text="tag.text"
-            :tone="tag.cls"
-          />
+        <div v-if="!detail.available" class="cap-detail-reason" role="note">
+          <CapabilityTag text="暂不可用" tone="is-warn" />
+          <span class="cap-detail-reason-text">{{ detail.disabledReason || '需开启依赖的业务模块' }}</span>
+        </div>
+        <div v-if="detailTags.length" class="cap-detail-meta">
+          <CapabilityTag v-for="tag in detailTags" :key="tag.text" :text="tag.text" :tone="tag.cls" />
         </div>
         <dl class="cap-dl">
-          <div><dt>技能标识</dt><dd>{{ detail.id }}</dd></div>
-          <div><dt>来源</dt><dd>{{ detail.sourceLabel || '未标注' }}</dd></div>
-          <div><dt>谁能用</dt><dd>{{ skillRoleText(detail.minRole) }}</dd></div>
           <div>
-            <dt>可用性</dt>
-            <dd>{{ detail.available ? '当前可用' : `暂不可用：${detail.disabledReason || '需开启依赖的业务模块'}` }}</dd>
+            <dt>用途</dt>
+            <dd>{{ detail.summary || skillDescText(detail.description) }}</dd>
           </div>
-          <div><dt>一句话说明</dt><dd>{{ detail.summary || skillDescText(detail.description) }}</dd></div>
+          <div>
+            <dt>开放对象</dt>
+            <dd>{{ skillOpenToText(detail.minRole) }}</dd>
+          </div>
+          <div>
+            <dt>技能标识</dt>
+            <dd>{{ detail.id }}</dd>
+          </div>
+          <div>
+            <dt>来源</dt>
+            <dd>{{ detail.sourceLabel || '未标注' }}</dd>
+          </div>
         </dl>
         <div class="cap-detail-block">
-          <h3>技能正文</h3>
-          <p v-if="!detail.installed" class="cap-state">技能尚未安装，安装后这里会展示正文；可先让管理员导入或在技能库中安装。</p>
-          <p v-else-if="detailLoading" class="cap-state">正在读取技能正文…</p>
-          <div v-else-if="detailError" class="cap-error" role="alert">
-            <p>{{ detailError }}</p>
-            <el-button size="small" @click="loadDetailBody(detail)">重试</el-button>
+          <button
+            type="button"
+            class="cap-detail-toggle"
+            :aria-expanded="detailBodyOpen ? 'true' : 'false'"
+            aria-controls="cap-skill-detail-body"
+            @click="detailBodyOpen = !detailBodyOpen"
+          >
+            <IconSpan :name="detailBodyOpen ? 'chevron-down' : 'chevron-right'" :size="12" aria-hidden="true" />
+            {{ detailBodyOpen ? '收起技能正文' : '查看技能正文' }}
+          </button>
+          <div v-show="detailBodyOpen" id="cap-skill-detail-body" class="cap-detail-body">
+            <p v-if="!detail.installed" class="cap-state">技能尚未安装，安装后这里会展示正文；可先让管理员导入或在技能库中安装。</p>
+            <p v-else-if="detailLoading" class="cap-state">正在读取技能正文…</p>
+            <div v-else-if="detailError" class="cap-error" role="alert">
+              <p>{{ detailError }}</p>
+              <el-button size="small" @click="loadDetailBody(detail)">重试</el-button>
+            </div>
+            <pre v-else class="cap-body">{{ detailBody || '这个技能还没有填写正文。' }}</pre>
           </div>
-          <pre v-else class="cap-body">{{ detailBody || '这个技能还没有填写正文。' }}</pre>
         </div>
       </template>
       <template #footer>
@@ -233,6 +250,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getAssistantSkillDetailView, saveAssistantSkillAdmin } from '@/api/smartdock/assistant';
 import { importAssistantSkillLibrary, toggleAssistantSkillLibrary } from '@/api/smartdock/assistant/skillLibrary';
+import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { normalizeSkillDetail } from '../availability';
 import { skillDesc } from '../prefill';
 import CapabilityRow from './CapabilityRow.vue';
@@ -351,7 +369,25 @@ const detailOpen = ref(false);
 const detailBody = ref('');
 const detailLoading = ref(false);
 const detailError = ref('');
+/** Q5-1：正文默认折叠，点「查看技能正文」再展开（原生 button，键盘可开） */
+const detailBodyOpen = ref(false);
 let detailSeq = 0;
+
+/** Q5-1 详情「开放对象」短标签：只说对谁开放，不再混写「成员可用」（成员是资格，能不能用看当前条件） */
+const OPEN_TO_TEXT: Record<string, string> = { member: '成员', publisher: '发布人', admin: '管理员' };
+function skillOpenToText(role?: string | null): string {
+  return (role && OPEN_TO_TEXT[role]) || OPEN_TO_TEXT.member;
+}
+
+/** 详情顶部标签：不可用原因已在顶部横幅讲一次，不再重复「暂不可用」；仍保留未安装 / 已停用与标记标签 */
+const detailTags = computed<Array<{ text: string; cls: string }>>(() => {
+  const row = detail.value;
+  if (!row) return [];
+  const out: Array<{ text: string; cls: string }> = [];
+  if (row.available || !row.installed || !row.enabled) out.push(skillStatusView(row));
+  out.push(...skillFlagTags(row));
+  return out;
+});
 
 async function loadDetailBody(row: SkillListRow) {
   const my = ++detailSeq;
@@ -375,6 +411,7 @@ async function openDetail(row: SkillListRow) {
   detailOpen.value = true;
   detailBody.value = '';
   detailError.value = '';
+  detailBodyOpen.value = false;
   if (!row.installed) {
     detailSeq += 1;
     detailLoading.value = false;
@@ -646,6 +683,24 @@ defineExpose({ openImport, openCreate });
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.cap-detail-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-color-warning-light-9);
+}
+.cap-detail-reason-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-warning-surface-foreground);
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .cap-detail-meta {
   display: flex;
   flex-wrap: wrap;
@@ -687,13 +742,37 @@ defineExpose({ openImport, openCreate });
   min-width: 0;
   padding-top: 8px;
   border-top: 1px solid var(--app-rule);
+}
+.cap-detail-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-text);
+  font-family: inherit;
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
 
-  h3 {
-    margin: 0;
-    color: var(--app-text);
-    font-size: var(--dcs-font-md);
-    font-weight: 600;
+  &:hover {
+    color: var(--el-color-primary);
   }
+  &:focus-visible {
+    outline: 1px solid var(--el-color-primary);
+    outline-offset: 2px;
+    border-radius: var(--dcs-radius-sm);
+  }
+}
+.cap-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 .cap-state {
   margin: 0;
@@ -796,6 +875,9 @@ defineExpose({ openImport, openCreate });
   .cap-group-more {
     min-height: 44px;
     padding: 0 2px;
+  }
+  .cap-detail-toggle {
+    min-height: 44px;
   }
 }
 </style>

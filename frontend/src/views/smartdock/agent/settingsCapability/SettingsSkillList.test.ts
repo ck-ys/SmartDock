@@ -137,4 +137,26 @@ describe('设置页技能分节原生列表接线（Q3-1 / Q7-1）', () => {
     expect(src).toContain('min-height: 44px');
     expect(src).toContain('GENERAL_PREVIEW_COUNT = 5');
   });
+
+  it('Q5-1 成员详情：顶部一次原因、用途、开放对象与可折叠的「查看技能正文」', () => {
+    const src = skillList();
+    // 顶部一条原因横幅，不再在元标签和 dl 里重复「暂不可用」与「谁能用」
+    expect(src).toContain('class="cap-detail-reason"');
+    expect(src).toContain('detail.disabledReason');
+    expect(src).toContain('<dt>用途</dt>');
+    expect(src).toContain('<dt>开放对象</dt>');
+    expect(src).toContain('skillOpenToText(detail.minRole)');
+    expect(src).not.toContain('<dt>谁能用</dt>');
+    expect(src).not.toContain('<dt>可用性</dt>');
+    expect(src).not.toContain('暂不可用：${');
+    // 正文折叠按钮：原生 button + aria-expanded / aria-controls，完整正文仍在
+    expect(src).toContain('查看技能正文');
+    expect(src).toContain('收起技能正文');
+    expect(src).toContain(":aria-expanded=\"detailBodyOpen ? 'true' : 'false'\"");
+    expect(src).toContain('aria-controls="cap-skill-detail-body"');
+    expect(src).toContain('id="cap-skill-detail-body"');
+    expect(src).toContain("detailBody || '这个技能还没有填写正文。'");
+    // 权限与原有写操作/开关/footer 保持
+    expect(src).toContain("canEditSkills && detail.toggleMode !== 'none'");
+  });
 });

@@ -92,8 +92,13 @@
           <h2>近 7 天使用次数<span v-if="chart.has">合计 {{ pulse?.events ?? 0 }}</span></h2>
           <button type="button" class="ov-link" @click="go('/insight/profile-analytics')">分析中心 →</button>
         </header>
-        <div v-if="chart.has" class="ov-chart">
-          <svg :viewBox="`0 0 ${chart.w} ${chart.h}`" role="img" aria-label="近 7 天使用次数趋势">
+        <div v-if="chart.has" ref="chartBox" class="ov-chart">
+          <svg
+            :viewBox="`0 0 ${chart.w} ${chart.h}`"
+            :style="chartSingleColumn ? { height: `${chart.h}px` } : undefined"
+            role="img"
+            aria-label="近 7 天使用次数趋势"
+          >
             <g class="grid">
               <line v-for="t in chart.ticks" :key="`g${t.v}`" :x1="chart.padL" :x2="chart.w - chart.padR" :y1="t.y" :y2="t.y" />
             </g>
@@ -202,8 +207,8 @@
       </section>
     </div>
 
-    <!-- 最近更新：整行，两条并排 -->
-    <section class="ov-panel">
+    <!-- 最近更新：整行，两条并排；无查看资格或业务 403 时整块收起，不留空卡和死链接 -->
+    <section v-if="showLogs" class="ov-panel">
       <header class="ov-panel__head">
         <h2>最近更新</h2>
         <button type="button" class="ov-link" @click="go('/system/changelog')">全部日志 →</button>
@@ -230,14 +235,18 @@ import { getOverview, type ProfileOverview } from '@/api/smartdock/core/profile'
 import { statsOverview, type StatsOverview } from '@/api/smartdock/core/task';
 import { myNotices } from '@/api/smartdock/core/notice';
 import { getAssistantStatus } from '@/api/smartdock/assistant';
-import { listChangelog } from '@/api/smartdock/changelog';
+import { listHomeChangelog } from '@/api/smartdock/changelog';
 import type { ChangelogRow } from '@/api/smartdock/changelog/types';
 import { checkPermi } from '@/utils/permission';
+import { isBusinessErrorCode } from '@/utils/businessError';
+import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { autoPickSource, useSourceEmpty, useSourceOptions } from '@/composables/useProfileSources';
 import { useWindowSize } from '@vueuse/core';
 import { useModuleStore } from '@/store/modules/module';
 import { useUserStore } from '@/store/modules/user';
 import { isHomeAdminActor, resolveMemberStartCards, resolveStartGuide } from '@/views/smartdock/agent/startGuide';
+import { routeReachable } from '@/views/smartdock/agent/modelGate';
+import { buildHomeTrendChart, HOME_TREND_MOBILE_MAX_WIDTH, HOME_TREND_SINGLE_COLUMN_MAX_WIDTH } from './index.homeTrend';
 
 const router = useRouter();
 const { width: viewportWidth } = useWindowSize();
@@ -272,6 +281,7 @@ const noSourceText = (empty: boolean) => (empty ? '还没有接入数据源' : '
 const assistantReady = ref(false);
 const assistantError = ref(false);
 const logsError = ref(false);
+const logsForbidden = ref(false);
 const askText = ref('');
 const refreshing = ref(false);
 const updatedAt = ref('');
@@ -281,8 +291,21 @@ const canAnalyticsBase = computed(() => checkPermi(['analytics:center:query']));
 const canReviewBase = computed(() => checkPermi(['profile:review:query']));
 /** 首页直问是发 window 事件给壳层助手抽屉；没这个权限抽屉不会接，卡片摆出来就是死按钮 */
 const canAsk = computed(() => checkPermi(['smartdock:assistant:use']));
-/** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放；Q2 方案 1：只给管理员，成员看三件事卡 */
 const userStore = useUserStore();
+/** 最近更新：真实列表权限 + 目标页 /system/changelog 可达（两条独立判断，不按角色猜） */
+const canListLogs = computed(() => checkPermi(['smartdock:changelog:list']));
+const canOpenLogsPage = computed(() => {
+  // 权限变化时重新核对当前路由表（动态路由随登录/权限刷新重建）
+  void userStore.permissions;
+  try {
+    return routeReachable(router.resolve('/system/changelog'), NOT_FOUND_ROUTE_PATH);
+  } catch {
+    return false;
+  }
+});
+const canViewLogs = computed(() => canListLogs.value && canOpenLogsPage.value);
+const showLogs = computed(() => canViewLogs.value && !logsForbidden.value);
+/** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放；Q2 方案 1：只给管理员，成员看三件事卡 */
 const startSteps = computed(() => resolveStartGuide(userStore.permissions || []));
 /** Q8B：管理员 4 步引导可收起；刷新恢复默认展开，不改步骤与链接 */
 const startGuideCollapsed = ref(false);
@@ -369,48 +392,56 @@ const avgDuration = computed(() => {
   return sec >= 60 ? `${Math.round(sec / 60)} 分钟` : `${Math.round(sec)} 秒`;
 });
 
-/** 7 天折线：手算 SVG，颜色全部走 --app-accent / --app-rule，深浅主题自动跟随 */
+/** 7 天折线：手算 SVG，颜色全部走 --app-accent / --app-rule，深浅主题自动跟随
+ *  Q7：按容器实测宽度重排坐标并限制图高，不再让整张 SVG 随容器等比放大；
+ *  侧栏展开/收起或窗口变化时重新测量，保持点、日期、末值与图下注释不裁切。 */
+const chartBox = ref<HTMLElement | null>(null);
+const chartBoxWidth = ref(0);
+let chartResizeObserver: ResizeObserver | null = null;
+
+function measureChartBox() {
+  const el = chartBox.value;
+  if (!el) {
+    return;
+  }
+  const width = el.getBoundingClientRect().width || el.clientWidth || 0;
+  if (width > 0) {
+    chartBoxWidth.value = Math.round(width);
+  }
+}
+
+watch(
+  chartBox,
+  (el) => {
+    chartResizeObserver?.disconnect();
+    chartResizeObserver = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      chartResizeObserver = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect?.width ?? 0;
+        if (width > 0) {
+          chartBoxWidth.value = Math.round(width);
+        }
+      });
+      chartResizeObserver.observe(el);
+    }
+    measureChartBox();
+  },
+  { flush: 'post' }
+);
+
+/** Q7-1 只改首页单列趋势：第一块 .ov-grid 只有管理员且视口 >1100px 时是双列（右侧「引擎与任务」）；
+ *  成员版或窄屏折叠成单列时才按容器实测宽度重排并限高，双列保留基线 560×170 等比画布 */
+const chartSingleColumn = computed(() => !homeAdmin.value || viewportWidth.value <= HOME_TREND_SINGLE_COLUMN_MAX_WIDTH);
+
 const chart = computed(() => {
   const rows = trend.value.slice(-7);
-  const vals = rows.map((r) => Number(r.events) || 0);
-  // 手机档换窄画布：viewBox 随宽度缩时字会一起缩到看不清，宁可少画几列像素
-  const w = viewportWidth.value <= 768 ? 322 : 560;
-  const h = 170;
-  const padT = 16;
-  const padB = 24;
-  const maxRaw = Math.max(1, ...vals);
-  const step = maxRaw <= 10 ? 2 : maxRaw <= 50 ? 10 : maxRaw <= 200 ? 50 : 100;
-  const max = Math.ceil(maxRaw / step) * step;
-  /* 2026-11-01 Q8 深挖席 P1：两侧留白原来都是死值，数字位数一变就被 viewBox 裁掉首位——
-     纵轴刻度被裁读到的是小 10/100 倍的假量级，比右边更危险。
-     12px 数字约 7.2 单位/位，两侧各按实际位数留（3 位数时与原值一致，画面不变） */
-  const tickChars = Math.max(...[0, max / 2, max].map((v) => String(Number(v.toFixed(2))).length));
-  const padL = Math.max(34, Math.ceil(tickChars * 7.2) + 10);
-  const endChars = String(vals[vals.length - 1] ?? 0).length;
-  const padR = Math.max(52, Math.ceil(endChars * 7.2) + 14);
-  const x = (i: number) => padL + (i * (w - padL - padR)) / Math.max(1, vals.length - 1);
-  const y = (v: number) => padT + (1 - v / max) * (h - padT - padB);
-  const labelIdx = vals.length > 4 ? [0, 2, 4, 6] : vals.map((_, i) => i);
-  return {
-    // 全 0 不画线：一条贴着底轴的平线看着像「有数据但没量」，其实是没数据
-    has: vals.some((v) => v > 0),
-    w,
-    h,
-    padL,
-    padR,
-    pts: vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' '),
-    ticks: [0, max / 2, max].map((v) => ({ v: Number(v.toFixed(2)), y: Number(y(v).toFixed(1)) })),
-    labels: labelIdx
-      .filter((i) => i < rows.length)
-      .map((i) => ({
-        x: Number(x(i).toFixed(1)),
-        text: (rows[i]?.statDate || '').slice(5),
-        anchor: i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'
-      })),
-    endX: Number(x(vals.length - 1).toFixed(1)),
-    endY: Number(y(vals[vals.length - 1]).toFixed(1)),
-    last: vals[vals.length - 1] ?? 0
-  };
+  const mobile = viewportWidth.value <= HOME_TREND_MOBILE_MAX_WIDTH;
+  if (!chartSingleColumn.value) {
+    return buildHomeTrendChart(rows, { width: 560, mobile, responsive: false });
+  }
+  const fallbackWidth = mobile ? 322 : 560;
+  const width = Math.max(220, Math.round(chartBoxWidth.value || fallbackWidth));
+  return buildHomeTrendChart(rows, { width, mobile, responsive: true });
 });
 
 const recentLogs = ref<ChangelogRow[]>([]);
@@ -564,16 +595,50 @@ async function resolveSources() {
   autoPickSource(subjectSources.list, profileSource);
 }
 
+let logsSeq = 0;
+
 async function loadLogs() {
+  const seq = ++logsSeq;
+  if (!canViewLogs.value) {
+    recentLogs.value = [];
+    logsError.value = false;
+    logsForbidden.value = false;
+    return;
+  }
   try {
-    const res: any = await listChangelog({ pageNum: 1, pageSize: 2 });
+    const res: any = await listHomeChangelog({ pageNum: 1, pageSize: 2 });
+    if (seq !== logsSeq || !canViewLogs.value) {
+      return;
+    }
     recentLogs.value = res.rows || [];
     logsError.value = false;
-  } catch {
+    logsForbidden.value = false;
+  } catch (e) {
+    if (seq !== logsSeq || !canViewLogs.value) {
+      return;
+    }
     recentLogs.value = [];
-    logsError.value = true;
+    if (isBusinessErrorCode(e, 403) || (e as any)?.response?.status === 403) {
+      // 权限刚被收回 / 后端判定无权：只收起本块，不提示「取不到」也不留死链接
+      logsForbidden.value = true;
+      logsError.value = false;
+    } else {
+      logsForbidden.value = false;
+      logsError.value = true;
+    }
   }
 }
+
+watch(canViewLogs, (ok) => {
+  if (!ok) {
+    logsSeq += 1;
+    recentLogs.value = [];
+    logsError.value = false;
+    logsForbidden.value = false;
+    return;
+  }
+  void loadLogs();
+});
 
 async function loadAll() {
   if (refreshing.value) {
@@ -596,7 +661,16 @@ async function loadAll() {
   }
 }
 
-onMounted(loadAll);
+onMounted(() => {
+  measureChartBox();
+  window.addEventListener('resize', measureChartBox);
+  loadAll();
+});
+onBeforeUnmount(() => {
+  chartResizeObserver?.disconnect();
+  chartResizeObserver = null;
+  window.removeEventListener('resize', measureChartBox);
+});
 </script>
 
 <style scoped lang="scss">

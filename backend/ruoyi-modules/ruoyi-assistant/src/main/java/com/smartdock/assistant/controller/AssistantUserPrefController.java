@@ -41,7 +41,8 @@ public class AssistantUserPrefController {
     /** 八项常规偏好保存；回答偏好不传时沿用原值，显式空串清空 */
     @SaCheckPermission("smartdock:assistant:use")
     @Log(title = "助手-常规偏好", businessType = BusinessType.UPDATE, excludeParamNames = "answerPreference")
-    @PutMapping
+    // 老客户端沿用原路径。新客户端的局部写和首次回填遇到旧服务时应被拒绝，避免被当作全量保存。
+    @PutMapping({"", "/changes"})
     public R<Void> save(@RequestBody AssistantUserPrefBo bo) {
         // 枚举外的值：抛业务异常走全局处理（人话回前端，操作日志记 FAIL——不再吃掉异常记成 SUCCESS）
         prefService.save(LoginHelper.getTenantId(), LoginHelper.getUserId(), bo);

@@ -13,7 +13,8 @@ import {
   segmentsRuleSummary,
   splitAnalyticsBreakdown,
   subjectDisplayLabel,
-  subjectTypeLabel
+  subjectTypeLabel,
+  summarizeAnalyticsBreakdown
 } from './profileView';
 
 describe('Q4.5 分群规则摘要与人话映射', () => {
@@ -148,5 +149,79 @@ describe('Q4.15 / Q5.4 数据分析事件名与未知终端/浏览器', () => {
     ]);
     expect(browser.known).toHaveLength(0);
     expect(browser.unknown.map((r) => r.label)).toEqual(['未识别浏览器']);
+  });
+});
+
+describe('Q4-1 终端/浏览器分类：未识别与无数据分开', () => {
+  it('纯未识别：两卡各自按原行给出次数、人数与原因，且不提供下钻', () => {
+    const device = summarizeAnalyticsBreakdown('device', [{ label: '(未知)', events: 2, uv: 1, visits: 1, pv: 1, share: 100 }]);
+    expect(device.state).toBe('unknown-only');
+    expect(device.known).toHaveLength(0);
+    expect(device.unknown).toHaveLength(1);
+    expect(device.unknown[0].events).toBe(2);
+    expect(device.unknown[0].uv).toBe(1);
+    expect(device.reason).toBe('未识别设备类型，暂时无法按设备类型分组。');
+    expect(device.canDrill).toBe(false);
+
+    const browser = summarizeAnalyticsBreakdown('browser', [{ label: '(未知)', events: 5, uv: 2, visits: 2, pv: 2, share: 100 }]);
+    expect(browser.state).toBe('unknown-only');
+    expect(browser.known).toHaveLength(0);
+    expect(browser.unknown).toHaveLength(1);
+    expect(browser.unknown[0].events).toBe(5);
+    expect(browser.unknown[0].uv).toBe(2);
+    expect(browser.reason).toBe('未识别浏览器，暂时无法按浏览器分组。');
+    expect(browser.canDrill).toBe(false);
+  });
+
+  it('两种未知标签重叠：各原行保留自己的次数与人数，不把人数相加', () => {
+    const overlap = summarizeAnalyticsBreakdown('device', [
+      { label: '(未知)', events: 6, uv: 3, visits: 3, pv: 3, share: 60 },
+      { label: 'unknown', events: 4, uv: 2, visits: 2, pv: 2, share: 40 }
+    ]);
+    expect(overlap.state).toBe('unknown-only');
+    expect(overlap.known).toHaveLength(0);
+    expect(overlap.unknown.map((r) => [r.rawLabel, r.events, r.uv])).toEqual([
+      ['(未知)', 6, 3],
+      ['unknown', 4, 2]
+    ]);
+    expect(overlap.unknown.every((r) => r.label === '未识别设备')).toBe(true);
+    expect(overlap.reason).toBe('未识别设备类型，暂时无法按设备类型分组。');
+    expect(overlap.canDrill).toBe(false);
+    expect('unknownEvents' in overlap).toBe(false);
+    expect('unknownUv' in overlap).toBe(false);
+  });
+
+  it('混合分类保留已识别行与未识别原行，仍可下钻', () => {
+    const mixed = summarizeAnalyticsBreakdown('device', [
+      { label: 'desktop', events: 6, uv: 2, visits: 2, pv: 5, share: 60 },
+      { label: '(未知)', events: 2, uv: 1, visits: 1, pv: 1, share: 40 }
+    ]);
+    expect(mixed.state).toBe('mixed');
+    expect(mixed.known.map((r) => r.label)).toEqual(['电脑']);
+    expect(mixed.unknown).toHaveLength(1);
+    expect(mixed.unknown[0].events).toBe(2);
+    expect(mixed.unknown[0].uv).toBe(1);
+    expect(mixed.reason).toBe('未识别设备类型，暂时无法按设备类型分组。');
+    expect(mixed.canDrill).toBe(true);
+    expect('unknownEvents' in mixed).toBe(false);
+    expect('unknownUv' in mixed).toBe(false);
+  });
+
+  it('真正零条、读取中、读取失败互不混淆', () => {
+    const empty = summarizeAnalyticsBreakdown('device', []);
+    expect(empty.state).toBe('empty');
+    expect(empty.canDrill).toBe(false);
+    expect(empty.unknown).toHaveLength(0);
+
+    const loading = summarizeAnalyticsBreakdown('device', [], { loading: true });
+    expect(loading.state).toBe('loading');
+
+    const failed = summarizeAnalyticsBreakdown('device', [], { failed: true });
+    expect(failed.state).toBe('error');
+
+    // 刷新时旧数据仍由 loading 蒙层盖住，不因加载态把已有行判成空表
+    const refreshing = summarizeAnalyticsBreakdown('device', [{ label: 'desktop', events: 6, uv: 2, visits: 2 }], { loading: true });
+    expect(refreshing.state).toBe('known');
+    expect(refreshing.canDrill).toBe(true);
   });
 });

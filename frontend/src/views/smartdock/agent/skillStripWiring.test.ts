@@ -33,3 +33,24 @@ describe('技能条跟着模块开关重读', () => {
     expect(source).not.toContain('useOnModuleChange');
   });
 });
+
+describe('Q5-1 工作台推荐区：同组可用靠前、受限卡换「查看原因」', () => {
+  it('保留推荐池原顺序，先取一批再按可用性排序，不能把受限卡挪到下一批', () => {
+    const source = read('./index.vue');
+    expect(source).toContain(
+      "import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch, sortAvailableFirst } from '@/components/Assistant/homeCards';"
+    );
+    expect(source).toMatch(/const cardPool = computed<SkillCandoRow\[]>\(\(\) =>\s*buildCardPool\(/);
+    expect(source).toContain('const visibleCards = computed(() => sortAvailableFirst(cardBatch(cardPool.value, cardOffset.value)));');
+  });
+
+  it('受限卡的箭头换成「查看原因」，可用卡仍保留箭头与直达预填', () => {
+    const source = read('./index.vue');
+    expect(source).toMatch(/<span v-if="!s\.available" class="ag-card-more">查看原因<\/span>/);
+    expect(source).toMatch(/<IconSpan v-else class="ag-card-go" name="arrow-right" :size="13" \/>/);
+    expect(source).toContain('点击查看原因');
+    // 原有可用卡点击直达输入框的逻辑保留
+    expect(source).toContain('wsRef.value?.setDraft(sentenceOf(s));');
+    expect(source).toContain('wsRef.value?.focusComposer();');
+  });
+});
