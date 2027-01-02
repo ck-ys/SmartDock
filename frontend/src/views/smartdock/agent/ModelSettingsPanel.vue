@@ -261,42 +261,65 @@
       </template>
     </el-dialog>
 
-    <!-- 拉取模型 -->
-    <el-dialog v-model="pull.visible" :title="`拉取模型 · ${activePreset?.providerName || ''}`" width="560px" append-to-body>
-      <div v-if="pull.loading" class="msp-empty">正在向厂商获取模型列表…</div>
-      <div v-else-if="pull.error" class="msp-state msp-err">
-        <span>{{ pull.error }}</span>
-        <el-button size="small" @click="fetchPullModels">重试</el-button>
-      </div>
-      <template v-else>
-        <div class="msp-pull-bar">
-          <span>共 {{ pull.models.length }} 个，已添加 {{ existingModelNames.size }} 个；勾选要新增的模型</span>
-          <div>
-            <el-button link type="primary" :disabled="!selectablePull.length" @click="pull.selected = selectablePull.map((m) => m.modelId)">全选可添加</el-button>
-            <el-button link :disabled="!pull.selected.length" @click="pull.selected = []">取消全选</el-button>
+      <!-- 拉取模型 -->
+      <el-dialog
+        v-model="pull.visible"
+        :title="`拉取模型 · ${pull.providerName || activePreset?.providerName || ''}`"
+        width="560px"
+        append-to-body
+        :before-close="stopPull"
+      >
+        <div v-if="pull.loading" class="msp-empty">正在向厂商获取模型列表…</div>
+        <div v-else-if="pull.error" class="msp-state msp-err">
+          <span>{{ pull.error }}</span>
+          <el-button size="small" @click="fetchPullModels">重试</el-button>
+        </div>
+        <template v-else>
+          <div class="msp-pull-bar">
+            <span>共 {{ pull.models.length }} 个，已添加 {{ existingModelNames.size }} 个；勾选要新增的模型</span>
+            <div>
+              <el-button
+                link
+                type="primary"
+                :disabled="!!pull.progress || !selectablePull.length"
+                @click="pull.selected = selectablePull.map((m) => m.modelId)"
+                >全选可添加</el-button
+              >
+              <el-button link :disabled="!!pull.progress || !pull.selected.length" @click="pull.selected = []">取消全选</el-button>
+            </div>
           </div>
-        </div>
-        <div v-if="!pull.models.length" class="msp-empty">厂商返回了空列表——确认钥匙有效，或手动「添加模型」。</div>
-        <div v-else class="msp-pull-list">
-          <label v-for="m in pull.models" :key="m.modelId" class="msp-pull-row" :class="{ added: existingModelNames.has(m.modelId) }">
-            <el-checkbox
-              :model-value="pull.selected.includes(m.modelId)"
-              :disabled="existingModelNames.has(m.modelId)"
-              @change="(v) => togglePull(m.modelId, v === true)"
-            />
-            <span class="msp-pull-name" :title="m.modelId">{{ m.modelId }}</span>
-            <span v-if="m.free === true" class="msp-pill pos">免费</span>
-            <span v-if="existingModelNames.has(m.modelId)" class="msp-pill">已添加</span>
-          </label>
-        </div>
-      </template>
-      <template #footer>
-        <el-button @click="pull.visible = false">取 消</el-button>
-        <el-button type="primary" :disabled="!pull.selected.length" :loading="pull.adding" @click="addPulledModels">
-          添加所选（{{ pull.selected.length }}）
-        </el-button>
-      </template>
-    </el-dialog>
+          <div v-if="!pull.models.length" class="msp-empty">厂商返回了空列表——确认钥匙有效，或手动「添加模型」。</div>
+          <div v-else class="msp-pull-list">
+            <label v-for="m in pull.models" :key="m.modelId" class="msp-pull-row" :class="{ added: existingModelNames.has(m.modelId) }">
+              <el-checkbox
+                :model-value="pull.selected.includes(m.modelId)"
+                :disabled="!!pull.progress || unavailable(m.modelId)"
+                @change="(v) => togglePull(m.modelId, v === true)"
+              />
+              <span class="msp-pull-name" :title="m.modelId">{{ m.modelId }}</span>
+              <span v-if="m.free === true" class="msp-pill pos">免费</span>
+              <span v-if="existingModelNames.has(m.modelId)" class="msp-pill">已添加</span>
+            </label>
+          </div>
+          <div v-if="pull.progress" class="msp-pull-progress" role="status">
+            <b class="msp-pull-progress-title">{{ pull.providerName }} · 正在添加 {{ pull.progress.currentModel }}</b>
+            <span class="msp-pull-progress-desc"
+              >停止后，已发出的 {{ pull.progress.sent }} 项会继续，剩余 {{ pull.progress.remaining }} 项不再添加。</span
+            >
+          </div>
+        </template>
+        <template #footer>
+          <template v-if="pull.progress">
+            <el-button @click="stopPull">停止后续添加</el-button>
+          </template>
+          <template v-else>
+            <el-button @click="stopPull">取 消</el-button>
+            <el-button type="primary" :disabled="!canAddPulled || !pull.selected.length" @click="addPulledModels">
+              添加所选（{{ pull.selected.length }}）
+            </el-button>
+          </template>
+        </template>
+      </el-dialog>
     </template>
   </section>
 </template>
@@ -312,7 +335,7 @@
  * - 模型列表四等分信息：名称/类型、上下文窗口、编辑/删除、启停开关；拉取与添加都复用现有探测/保存接口。
  * - 保存即生效，不重启；每个失败都给明确回执，不谎报全成功。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useUserStore } from '@/store/modules/user';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import ProviderLogo from '@/components/ProviderLogo.vue';
@@ -476,6 +499,8 @@ async function loadModels() {
     // 兜底补全左栏绿点：有挂载模型且接入态/行内钥匙存在的厂商也算已接入
     const counts = { ...enabledKeyCount.value };
     for (const m of models.value) {
+      const key = pullKey(m.provider, m.modelName);
+      if (pullReservations.value.get(key) === 'saved') pullReservations.value.delete(key);
       if (m.accessConfigured || m.apiKey === '****' || m.apiKeyMask) {
         if (!counts[m.provider]) counts[m.provider] = 1;
       }
@@ -544,7 +569,7 @@ async function init() {
 
 watch(activeProvider, () => {
   activeKeys.value = [];
-  pull.visible = false;
+  stopPull();
   modelDialog.visible = false;
   healthResults.value = {};
 });
@@ -567,7 +592,6 @@ watch(
     activeKeys.value = [];
     enabledKeyCount.value = {};
     modelsLoading.value = false;
-    pull.visible = false;
     modelDialog.visible = false;
     healthResults.value = {};
     void init();
@@ -724,93 +748,160 @@ async function saveModel() {
 }
 
 /* ---------- 拉取模型 ---------- */
-const pull = reactive<{
-  visible: boolean;
-  loading: boolean;
-  adding: boolean;
-  error: string;
-  models: AiModelVO[];
-  selected: string[];
-}>({ visible: false, loading: false, adding: false, error: '', models: [], selected: [] });
+interface PullProgress {
+  currentModel: string;
+  sent: number;
+  remaining: number;
+}
+const pull = reactive({
+  visible: false,
+  loading: false,
+  error: '',
+  models: [] as AiModelVO[],
+  selected: [] as string[],
+  providerName: '',
+  progress: null as PullProgress | null
+});
+const canAddPulled = computed(() => ownerGate.value && (userStore.permissions || []).some((p) => p === '*:*:*' || p === 'smartdock:ai:add'));
+// 停止后已发请求仍可返回。同一身份重新拉取时，直到列表确认入库都不能重发同一型号。
+const pullReservations = ref(new Map<string, 'pending' | 'saved'>());
+const pullKey = (provider: string, id: string) => JSON.stringify([provider, id]);
 const existingModelNames = computed(() => new Set(activeModels.value.map((m) => m.modelName)));
-const selectablePull = computed(() => pull.models.filter((m) => !existingModelNames.value.has(m.modelId)));
+const unavailable = (id: string) => existingModelNames.value.has(id) || pullReservations.value.has(pullKey(activeProvider.value, id));
+const selectablePull = computed(() => pull.models.filter((m) => !unavailable(m.modelId)));
+
+// 换弹窗只停止后续发送，换身份还要放弃旧批次的提示和列表刷新。
+let pullSession = 0;
+let pullIdentity = 0;
+function stopPull() {
+  pullSession++;
+  pull.visible = false;
+  pull.loading = false;
+  pull.progress = null;
+  pull.selected = [];
+}
+function invalidatePull() {
+  pullIdentity++;
+  // 添加已结束时，收尾的列表请求可能还没返回。
+  if (modelsLoading.value) {
+    modelsSeq++;
+    modelsLoading.value = false;
+  }
+  stopPull();
+  pull.models = [];
+}
+watch(
+  [() => props.tenantId, () => userStore.userId, canAddPulled],
+  ([tenant, user, allowed], [prevTenant, prevUser]) => {
+    invalidatePull();
+    // 同一账号临时失权后仍需防止重发。换账号或单位时，旧请求只能更新自己的记录。
+    if (tenant !== prevTenant || user !== prevUser) pullReservations.value = new Map();
+    else if (allowed && pullReservations.value.size) void loadModels();
+  },
+  { flush: 'sync' }
+);
 
 function openPull() {
+  if (!canApplyModels.value || !props.tenantId || pull.visible) return;
   pull.visible = true;
   pull.models = [];
-  pull.selected = [];
-  pull.error = '';
+  pull.providerName = activePreset.value?.providerName || activeProvider.value;
   void fetchPullModels();
 }
 async function fetchPullModels() {
+  if (!pull.visible || pull.loading || !canApplyModels.value) return;
+  const session = ++pullSession;
   pull.loading = true;
   pull.error = '';
   pull.selected = [];
   try {
-    const res: any = await probeAiModels({
-      provider: activeProvider.value as any,
+    const res = await probeAiModels({
+      provider: activeProvider.value,
       baseUrl: activeBaseUrl.value,
       apiKey: '',
       tenantId: props.tenantId,
-      apiFormat: activeApiFormat.value as any
+      apiFormat: activeApiFormat.value
     });
-    pull.models = ((res?.data ?? []) as AiModelVO[]).slice().sort((a, b) => {
-      return Number(b.free === true) - Number(a.free === true);
-    });
+    if (session !== pullSession) return;
+    pull.models = (res?.data ?? []).slice().sort((a, b) => Number(b.free === true) - Number(a.free === true));
   } catch (e: any) {
+    if (session !== pullSession) return;
     pull.models = [];
     pull.error = e?.message || '拉取模型失败，请检查钥匙与接口地址';
   } finally {
-    pull.loading = false;
+    if (session === pullSession) pull.loading = false;
   }
 }
 function togglePull(id: string, checked: boolean) {
-  if (existingModelNames.value.has(id)) return;
+  if (pull.progress || unavailable(id)) return;
   if (checked) {
     if (!pull.selected.includes(id)) pull.selected.push(id);
   } else {
     pull.selected = pull.selected.filter((x) => x !== id);
   }
 }
+function pullFailure(e: any): string {
+  if (e?.response?.data?.msg) return e.response.data.msg;
+  if (e?.message === 'Network Error') return '后端接口连接异常';
+  if (e?.message?.includes('timeout')) return '系统接口请求超时';
+  return e?.message || '添加失败';
+}
 async function addPulledModels() {
-  if (pull.adding || !pull.selected.length) return;
-  pull.adding = true;
-  let ok = 0;
-  const fails: string[] = [];
-  for (const id of [...pull.selected]) {
+  if (!pull.visible || pull.progress || !canAddPulled.value || !canApplyModels.value) return;
+  const ids = [...new Set(pull.selected.filter((id) => !unavailable(id)))];
+  if (!ids.length) return;
+  const session = pullSession;
+  const identity = pullIdentity;
+  const providerName = pull.providerName;
+  const source = {
+    tenantId: props.tenantId,
+    provider: activeProvider.value,
+    baseUrl: activeBaseUrl.value,
+    apiFormat: activeApiFormat.value
+  };
+  let sent = 0;
+  const reservations = pullReservations.value;
+  const failures = new Map<string, string>();
+  for (const modelName of ids) {
+    if (session !== pullSession) break;
+    const key = pullKey(source.provider, modelName);
+    reservations.set(key, 'pending');
+    sent++;
+    pull.progress = { currentModel: modelName, sent, remaining: ids.length - sent };
     try {
-      await addAiConfig({
-        tenantId: props.tenantId,
-        provider: activeProvider.value as any,
-        baseUrl: activeBaseUrl.value,
-        apiKey: '',
-        useType: 'CHAT',
-        apiFormat: activeApiFormat.value as any,
-        modelName: id,
-        enabled: '1'
-      });
-      ok++;
+      await addAiConfig({ ...source, apiKey: '', useType: 'CHAT', modelName, enabled: '1' }, 'batch');
+      reservations.set(key, 'saved');
     } catch (e: any) {
-      fails.push(`${id}：${e?.message || '添加失败'}`);
+      failures.set(modelName, pullFailure(e));
     }
   }
-  pull.adding = false;
-  await loadModels();
-  pull.selected = pull.selected.filter((x) => !existingModelNames.value.has(x));
-  if (fails.length === 0) {
-    pull.visible = false;
-    ElMessage.success(`已添加 ${ok} 个模型，保存即生效`);
-  } else {
-    ElMessage.error(
-      ok > 0
-        ? `成功 ${ok} 个，失败 ${fails.length} 个：${fails.join('；')}`
-        : `添加失败：${fails.join('；')}`
-    );
+  if (identity === pullIdentity) {
+    const ok = sent - failures.size;
+    const counts = `${providerName}：成功 ${ok} 个，失败 ${failures.size} 个，未发 ${ids.length - sent} 个`;
+    if (failures.size) {
+      const details = Array.from(failures, ([id, reason]) => `${id}：${reason}`).join('；');
+      ElMessage.error(`${counts}：${details}`);
+    } else if (session !== pullSession) {
+      ElMessage.warning(counts);
+    } else {
+      ElMessage.success(`已添加 ${ok} 个模型，保存即生效`);
+    }
+    await loadModels();
   }
+  for (const id of failures.keys()) reservations.delete(pullKey(source.provider, id));
+  if (session !== pullSession) return;
+  pull.progress = null;
+  pull.selected = [...failures.keys()].filter((id) => !unavailable(id));
+  if (!failures.size) pull.visible = false;
 }
 
 onMounted(() => {
   void init();
+});
+onBeforeUnmount(() => {
+  invalidatePull();
+  modelsSeq += 1;
+  initSeq += 1;
 });
 </script>
 
@@ -1152,6 +1243,27 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.msp-pull-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-selected, var(--app-active));
+  font-size: var(--dcs-font-xs);
+  line-height: 1.55;
+  color: var(--color-foreground, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.msp-pull-progress-title {
+  font-size: var(--dcs-font-base);
+  font-weight: 600;
+}
+.msp-pull-progress-desc {
+  color: var(--color-foreground-subtle, var(--app-faint));
 }
 @media (max-width: 760px) {
   .msp-body {

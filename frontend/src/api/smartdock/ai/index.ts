@@ -139,7 +139,14 @@ export const upsertAiModelPrice = (data: AiModelPriceForm): AxiosPromise<any> =>
 export const detectAiPrice = (data: { provider: string; modelName: string; sourceUrl: string }): AxiosPromise<any> =>
   request({ url: `${CONFIG_BASE}/detect-price`, method: 'post', data });
 
-export const addAiConfig = (data: AiConfigForm) => request({ url: CONFIG_BASE, method: 'post', data });
+/** 批量添加由原批次汇总失败，避免切换厂商后又弹出单项错误。401 仍走统一重登。 */
+export const addAiConfig = (data: AiConfigForm, mode?: 'batch') =>
+  request({
+    url: CONFIG_BASE,
+    method: 'post',
+    data,
+    ...(mode === 'batch' ? { custom: { silentCodes: [0, 400, 403, 404, 405, 409, 415, 422, 429, 500, 501, 502, 503, 504, 520, 521, 522, 601] } } : {})
+  });
 
 const priceFields = [
   'billingMode', 'unitPricePerCall', 'serviceFeeRate', 'creditMultiplier', 'creditPricingMode',
