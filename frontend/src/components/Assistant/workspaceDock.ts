@@ -27,6 +27,8 @@ export interface DockTurnLike {
   bufText?: string;
   answerHtml?: string;
   toolCalls?: number;
+  /** 审慎专家系统先查结果（OK/EMPTY/DEGRADED/BLOCKED）；BLOCKED 由红卡独立提示 */
+  knowledgeStatus?: string;
 }
 
 export interface DockState {
@@ -41,7 +43,7 @@ export interface DockState {
 
 export interface DockIssueCopy {
   text: string;
-  action: 'retry' | 'wait' | 'quota' | 'admin';
+  action: 'retry' | 'wait' | 'quota' | 'admin' | 'quotaDaily';
 }
 
 const EMPTY_FALLBACK = '模型结束时一个字都没返回（可能中途停住，或服务商返回了空回答）。';
@@ -84,6 +86,9 @@ function emptyState(t: DockTurnLike, copy?: Record<string, DockIssueCopy>): Dock
   if (action === 'wait') {
     return { id: t.id, question: q, kind: 'empty', text: `${base}，等几秒再试就好`, isRate: false, actions: [] };
   }
+  if (action === 'quotaDaily') {
+    return null;
+  }
   const actions: DockAction[] = q ? [{ key: 'retry', label: '再问一次' }] : [];
   return { id: t.id, question: q, kind: 'empty', text: base, isRate: false, actions };
 }
@@ -94,6 +99,14 @@ export function buildDockState(turn: DockTurnLike | null | undefined, copy?: Rec
   }
   const q = turn.question || '';
   if (turn.phase === 'waiting') {
+    return null;
+  }
+  // Q1 审查回修：知识库阻断轮由正文区红色拒答卡承担提示，底部不再重复出空回答横幅
+  if (turn.knowledgeStatus === 'BLOCKED') {
+    return null;
+  }
+  // Q4：当天免费额度用完只在消息流出专属提示卡，不在底部重复出横幅
+  if (turn.issueCode === 'quota_daily') {
     return null;
   }
   if (turn.phase === 'stopped') {

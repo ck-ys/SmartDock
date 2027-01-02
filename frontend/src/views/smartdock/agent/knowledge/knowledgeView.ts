@@ -9,6 +9,8 @@ import type {
   KbCallLogSummaryVo,
   KbCallLogVo,
   KbConnectionVo,
+  KbDocumentListVo,
+  KbDocumentOrigin,
   KbDocumentStatus,
   KbDocumentVo,
   KbKnowledgeBaseVo,
@@ -476,9 +478,90 @@ export function shouldPollDocuments(docs: readonly Pick<KbDocumentVo, 'uploadSta
 
 export const KB_DOCUMENT_POLL_INTERVAL_MS = 3000;
 
-/** 失败原因行：有后端原因用原因；有外部文档编号可重试解析，没有就只能删除后重传 */
-export function failedDocReason(doc: Pick<KbDocumentVo, 'errorMessage' | 'externalDocId'>): string {
+/* ---------- Q3 同源文档列表（本地台账 + 外部上传只读行） ---------- */
+
+/** 外部上传行操作列提示（非本系统上传，前端不提供删除 / 重试） */
+export const KB_EXTERNAL_DOC_HINT = '非本系统上传，请到知识库服务里管理';
+
+/** 知识库服务不可用且后端未给 externalMessage 时的缺省提示 */
+export const KB_EXTERNAL_UNAVAILABLE_TEXT = '知识库服务暂不可用，下面只显示本系统上传的文档';
+
+/** origin 判定：只认 EXTERNAL，其余（缺失 / 旧响应 / 乱值）一律按 LOCAL */
+export function docOrigin(raw: unknown): KbDocumentOrigin {
+  return String(raw ?? '').trim().toUpperCase() === 'EXTERNAL' ? 'EXTERNAL' : 'LOCAL';
+}
+
+/** 按 origin 统计本地 / 外部份数（0 也算出来，供副标题展示） */
+export function documentOriginCounts(
+  items: readonly Pick<KbDocumentVo, 'origin'>[] | null | undefined
+): { local: number; external: number } {
+  let local = 0;
+  let external = 0;
+  for (const item of items ?? []) {
+    if (docOrigin(item?.origin) === 'EXTERNAL') external++;
+    else local++;
+  }
+  return { local, external };
+}
+
+/** 文档区副标题：`其中 N 份经本系统上传，M 份为外部上传（只读）`（0 也显示） */
+export function documentOriginSubtitle(items: readonly Pick<KbDocumentVo, 'origin'>[] | null | undefined): string {
+  const { local, external } = documentOriginCounts(items);
+  return `其中 ${local} 份经本系统上传，${external} 份为外部上传（只读）`;
+}
+
+/** 外部服务不可用提示：不可用才出文案；优先 externalMessage，空则缺省文案 */
+export function externalUnavailableNotice(
+  unavailable: boolean | null | undefined,
+  message: string | null | undefined
+): string {
+  if (unavailable !== true) return '';
+  const text = String(message ?? '').trim();
+  return text || KB_EXTERNAL_UNAVAILABLE_TEXT;
+}
+
+function withDocumentOriginFlags(doc: KbDocumentVo): KbDocumentVo {
+  const origin = docOrigin(doc.origin);
+  return { ...doc, origin, readOnly: origin === 'EXTERNAL' || doc.readOnly === true };
+}
+
+/**
+ * 列表结果兼容归一（纯函数，供面板容错）：
+ * - 新响应对象：items / externalUnavailable / externalMessage 原样（trim）；
+ * - 旧响应数组：按全 LOCAL、externalUnavailable=false；
+ * - null / 空对象：安全空结果。
+ */
+export function normalizeDocumentListResult(
+  raw: KbDocumentListVo | readonly KbDocumentVo[] | null | undefined
+): KbDocumentListVo {
+  if (Array.isArray(raw)) {
+    return {
+      items: raw.map(withDocumentOriginFlags),
+      externalUnavailable: false,
+      externalMessage: null
+    };
+  }
+  if (!raw || typeof raw !== 'object') {
+    return { items: [], externalUnavailable: false, externalMessage: null };
+  }
+  const list = raw as KbDocumentListVo;
+  const items = Array.isArray(list.items) ? list.items.map(withDocumentOriginFlags) : [];
+  const message = typeof list.externalMessage === 'string' ? list.externalMessage.trim() : '';
+  return {
+    items,
+    externalUnavailable: list.externalUnavailable === true,
+    externalMessage: message || null
+  };
+}
+
+/** 失败原因行：有后端原因用原因；外部上传只读行只写解析失败（只读管理提示仅放操作列悬停 title） */
+export function failedDocReason(
+  doc: Pick<KbDocumentVo, 'errorMessage' | 'externalDocId'> & { origin?: unknown }
+): string {
   const reason = String(doc?.errorMessage ?? '').trim() || '文件可能已损坏或格式不受支持';
+  if (docOrigin(doc?.origin) === 'EXTERNAL') {
+    return `解析失败：${reason}。`;
+  }
   if (!String(doc?.externalDocId ?? '').trim()) {
     return `解析失败：${reason}；请删除后重新上传。`;
   }
@@ -522,11 +605,16 @@ export function kbNamesFromList(kbs: readonly KbKnowledgeBaseVo[]): Record<strin
   return out;
 }
 
-/** 上传返回的文档按 id 合并：已有则替换，没有则放最前 */
+/** 上传返回的文档按 id 合并：已有则替换，没有则放最前；外部只读行 id 为 null，不参与按 id 匹配 */
 export function mergeUploadedDocument(list: readonly KbDocumentVo[], doc: KbDocumentVo): KbDocumentVo[] {
-  const key = String(doc.id);
-  if (list.some((d) => String(d.id) === key)) {
-    return list.map((d) => (String(d.id) === key ? doc : d));
+  const rawId = doc.id;
+  if (rawId === null || rawId === undefined || String(rawId).trim() === '') {
+    return [doc, ...list];
+  }
+  const key = String(rawId);
+  const sameId = (d: KbDocumentVo) => d.id !== null && d.id !== undefined && String(d.id).trim() !== '' && String(d.id) === key;
+  if (list.some(sameId)) {
+    return list.map((d) => (sameId(d) ? doc : d));
   }
   return [doc, ...list];
 }

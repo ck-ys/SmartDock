@@ -129,6 +129,10 @@
         :thread-busy="state.sending"
         :hide-error-card="!!hideLastError && ti === state.turns.length - 1"
         :subagent-mode="subagentMode"
+        :can-use-default-model="canUseDefaultModel"
+        :current-is-default="currentIsDefault"
+        @open-model-picker="emit('open-model-picker')"
+        @retry-with-default="(t) => emit('retry-with-default', t)"
         @open-subagent="(id) => emit('open-subagent', id)"
         @plan-confirm="(id) => emit('plan-confirm', id)"
         @plan-adjust="(id, text) => emit('plan-adjust', id, text)"
@@ -267,6 +271,9 @@ const props = defineProps<{
   subagentMode?: boolean;
   /** Q8 消息编辑：宿主是否接了「编辑」（接了才出入口；没接的宿主消息操作一行不变） */
   editEnabled?: boolean;
+  /** Q4：管理员默认模型是否可用 / 当前是否就是默认（决定提示卡「用默认模型再问一次」显隐） */
+  canUseDefaultModel?: boolean;
+  currentIsDefault?: boolean;
 }>();
 
 /** 原型 .avatar：用户气泡右端首字圆标（昵称>账号兜底） */
@@ -309,6 +316,10 @@ const emit = defineEmits<{
   'open-subagent': [runId: string];
   /** Q8 消息编辑：最后一条用户消息的「编辑」（宿主让共享状态机进编辑态） */
   'edit-begin': [turn: AssistantTurn];
+  /** Q4：当天免费额度用完提示卡「换一个模型」→ 宿主打开输入条选择器（只切不重发） */
+  'open-model-picker': [];
+  /** Q4：当天免费额度用完提示卡「用默认模型再问一次」→ 宿主切回默认并按原问题重发一次 */
+  'retry-with-default': [text: string];
 }>();
 
 const flowRef = ref<HTMLElement>();

@@ -153,13 +153,19 @@ describe('expert.ts 审慎字段与接线守卫（W6 F1）', () => {
     expect(list[1].kbEnforced).toBe(false);
   });
 
-  it('源码接线守卫：横幅挂载在工作台主对话区且只在 cautious 时由组件内判定；安装弹窗不写死健康/社工', () => {
+  it('源码接线守卫（Q6-1 改版）：工作台不再挂载顶部审慎横幅，改由输入框下方灰字行 + 非模态提醒卡接管；安装弹窗不写死健康/社工', () => {
     const ws = fs.readFileSync(path.resolve(HERE, 'AssistantWorkspace.vue'), 'utf8');
-    expect(ws).toContain("import CautiousExpertBanner from './CautiousExpertBanner.vue';");
-    expect(ws).toContain('<CautiousExpertBanner');
+    expect(ws).not.toContain('CautiousExpertBanner');
+    expect(ws).toContain("import CautiousExpertReminder from './CautiousExpertReminder.vue';");
+    expect(ws).toContain('<CautiousExpertReminder');
+    expect(ws).toContain(':cautious-expert="selectedExpert"');
+    expect(ws).toContain('@cautious-detail="openCautiousReminder"');
     const bannerSrc = fs.readFileSync(path.resolve(HERE, 'CautiousExpertBanner.vue'), 'utf8');
     expect(bannerSrc).toContain('v-if="isCautious"');
-    expect(bannerSrc).toContain('getExpert(');
+    // 原组件保留但不再挂载；免责声明/禁止项补取逻辑抽到共享模块，由提醒卡复用
+    const noticeSrc = fs.readFileSync(path.resolve(HERE, 'cautiousNotice.ts'), 'utf8');
+    expect(noticeSrc).toContain('getExpert(');
+    expect(noticeSrc).toContain('loadCautiousBoundary');
 
     const panel = fs.readFileSync(
       path.resolve(HERE, '../../views/smartdock/agent/expertPackage/ExpertPackagePanel.vue'),

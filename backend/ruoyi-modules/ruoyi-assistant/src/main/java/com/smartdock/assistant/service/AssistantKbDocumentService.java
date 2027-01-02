@@ -9,8 +9,10 @@ import com.smartdock.assistant.domain.gateway.kb.KbUploadFile;
 import com.smartdock.assistant.domain.gateway.kb.KnowledgeProvider;
 import com.smartdock.assistant.domain.model.KbConnection;
 import com.smartdock.assistant.domain.model.KbDocument;
+import com.smartdock.assistant.domain.vo.KbDocumentListVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.mapper.KbDocumentMapper;
+import com.smartdock.assistant.support.KbSnippetSanitizer;
 import com.smartdock.assistant.support.KbUploadValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
@@ -28,30 +30,35 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * 知识库文档服务（WP2）：上传 / 列表（合并外库状态与节流） / 重试 / 删除。
+ * 知识库文档服务（WP2）：上传 / 列表（本地台账 + 知识库服务文档合并） / 重试 / 删除。
  *
  * <p>上传：扩展名 + MIME + 文件头三重校验、文件名净化、单文件 ≤50MB、租户配额默认 500 篇 / 5GB、
  * SHA-256 去重（同库同哈希已存在则提示；仅 FAILED 旧台账允许替换）、临时文件 finally 清理、
  * 先写 UPLOADING 台账再调外库并回写状态。删除：先删外部再删本地，外部失败保留台账并报错。
- * 台账不保存文档正文与凭据。</p>
+ * 列表：每次拉取知识库服务文档与本地台账对齐（与左栏文档数同源），外部自有文档只读展示；
+ * 外库不可用时保留本地台账并标记降级，不抛错。台账不保存文档正文与凭据。</p>
  */
 @Slf4j
 @Service
 public class AssistantKbDocumentService {
 
-    private static final int STATUS_REFRESH_PAGE_SIZE = 100;
+    private static final int EXTERNAL_LIST_PAGE_SIZE = 100;
+    /** 分页安全上限：最多 10 页 × 100 = 1000 条，防外库分页异常导致死循环 */
+    private static final int EXTERNAL_LIST_MAX_PAGES = 10;
+    private static final String EXTERNAL_UNAVAILABLE_MESSAGE = "知识库服务暂不可用，下面只显示本系统上传的文档";
+    private static final String UNTITLED_FILE_NAME = "未命名文档";
 
     private final KbDocumentMapper documentMapper;
     private final AssistantKbConnectionService connectionService;
     private final AssistantKbProviderRegistry providerRegistry;
-    private final Map<Long, Long> lastRefreshAt = new ConcurrentHashMap<>();
     /** 同租户上传串行段（去重 / 配额 / 替换 / 台账写入），防并发同哈希双写与配额竞态 */
     private static final ReentrantLock[] UPLOAD_LOCKS = new ReentrantLock[64];
 
@@ -69,9 +76,6 @@ public class AssistantKbDocumentService {
 
     @Value("${smartdock.assistant.kb.max-total-bytes:5368709120}")
     long maxTotalBytes = 5L * 1024 * 1024 * 1024;
-
-    @Value("${smartdock.assistant.kb.status-refresh-min-interval-ms:5000}")
-    long statusRefreshMinIntervalMs = 5000L;
 
     public AssistantKbDocumentService(KbDocumentMapper documentMapper,
                                       AssistantKbConnectionService connectionService,
@@ -210,7 +214,8 @@ public class AssistantKbDocumentService {
                 tenantId, userId, conn.getId(), targetKbId, sanitized, ledger.getId(), status);
             return new KbDocumentVo(ledger.getId(), ledger.getConnectionId(), ledger.getKbId(),
                 providerStatus.externalDocId(), ledger.getFileName(), ledger.getMimeType(),
-                ledger.getSizeBytes(), status, errorMessage, null, null);
+                ledger.getSizeBytes(), status, errorMessage, null, null,
+                KbDocumentVo.ORIGIN_LOCAL, false);
         } catch (IOException e) {
             throw new ServiceException("保存上传文件失败", 500);
         } finally {
@@ -224,27 +229,189 @@ public class AssistantKbDocumentService {
         }
     }
 
-    /** 台账列表：合并外库状态（同一连接节流刷新，外库失败保留台账不报错） */
-    public List<KbDocumentVo> list(String tenantId, Long userId, String kbId) {
+    /**
+     * 台账列表：本地台账与知识库服务文档对齐合并（与左栏文档数同源）。
+     *
+     * <p>每次列表都拉取知识库服务文档（分页到短页或安全上限），命中本地台账的行保留本地身份
+     * （可删除 / 重试）并刷新状态；未命中的外部文档输出只读行（不落库、不自动同步）。
+     * 外库不可用时不抛错，保留本地台账并返回降级标记。</p>
+     */
+    public KbDocumentListVo list(String tenantId, Long userId, String kbId) {
         KbConnection conn = connectionService.findConnectionByTenant(tenantId);
         if (conn == null) {
-            return List.of();
+            return new KbDocumentListVo(List.of(), false, null);
         }
-        List<KbDocument> rows;
-        if (kbId != null && !kbId.isBlank()) {
-            rows = documentMapper.selectByTenantConnectionKb(tenantId, conn.getId(), kbId.trim());
-        } else {
-            rows = documentMapper.selectByTenantConnection(tenantId, conn.getId());
+        String requestedKbId = (kbId == null || kbId.isBlank()) ? null : kbId.trim();
+        // 只列当前租户连接勾选允许的库：指定不在允许范围的 kbId 不拉外部、也不回本地行
+        Set<String> allowedKbIds = normalizeAllowedKbIds(connectionService.allowedKbIds(conn));
+        if (requestedKbId != null && !allowedKbIds.contains(requestedKbId)) {
+            return new KbDocumentListVo(List.of(), false, null);
         }
-        if (rows == null || rows.isEmpty()) {
-            return List.of();
+        List<KbDocument> rows = requestedKbId != null
+            ? documentMapper.selectByTenantConnectionKb(tenantId, conn.getId(), requestedKbId)
+            : documentMapper.selectByTenantConnection(tenantId, conn.getId());
+        if (rows == null) {
+            rows = List.of();
         }
-        refreshExternalStatuses(tenantId, userId, conn, rows);
-        List<KbDocumentVo> result = new ArrayList<>(rows.size());
+        // 本地台账同样只保留允许库的行（历史库/已取消勾选的库不展示、不触发外呼）
+        List<KbDocument> allowedRows = new ArrayList<>(rows.size());
         for (KbDocument row : rows) {
-            result.add(toVo(row));
+            String rowKbId = row == null || row.getKbId() == null ? null : row.getKbId().trim();
+            if (rowKbId != null && allowedKbIds.contains(rowKbId)) {
+                allowedRows.add(row);
+            }
         }
-        return result;
+        rows = allowedRows;
+
+        List<ExternalDocument> externalDocs = new ArrayList<>();
+        boolean externalUnavailable = false;
+        String externalMessage = null;
+        List<String> targetKbIds = resolveExternalKbIds(allowedKbIds, requestedKbId);
+        if (!targetKbIds.isEmpty()) {
+            try {
+                KnowledgeProvider provider = providerRegistry.requireAvailable(conn.getProvider());
+                String plainKey = connectionService.decryptCredential(conn);
+                for (String targetKbId : targetKbIds) {
+                    pullExternalDocuments(conn, provider, plainKey, targetKbId, externalDocs);
+                }
+            } catch (RuntimeException e) {
+                // 外库 / 凭据 / 注册表不可用：降级为本地台账，避免列表接口 500
+                externalUnavailable = true;
+                externalMessage = EXTERNAL_UNAVAILABLE_MESSAGE;
+                externalDocs = List.of();
+                log.warn("知识库文档列表拉取外部文档失败 connectionId={} type={}",
+                    conn.getId(), e.getClass().getSimpleName());
+            }
+        }
+
+        Map<String, KbDocumentStatus> externalByKey = new LinkedHashMap<>();
+        for (ExternalDocument doc : externalDocs) {
+            externalByKey.putIfAbsent(externalKey(doc.kbId(), doc.status().externalDocId()), doc.status());
+        }
+
+        List<KbDocumentVo> items = new ArrayList<>(rows.size() + externalByKey.size());
+        Set<String> matchedKeys = new LinkedHashSet<>();
+        for (KbDocument row : rows) {
+            String key = (row.getKbId() == null || row.getExternalDocId() == null)
+                ? null : externalKey(row.getKbId(), row.getExternalDocId());
+            if (key != null) {
+                matchedKeys.add(key);
+                KbDocumentStatus status = externalByKey.get(key);
+                if (status != null) {
+                    mergeExternalStatus(tenantId, userId, row, status);
+                }
+            }
+            items.add(toVo(row));
+        }
+        for (ExternalDocument doc : externalDocs) {
+            String key = externalKey(doc.kbId(), doc.status().externalDocId());
+            if (!matchedKeys.add(key)) {
+                // 已命中本地台账或同一次拉取内重复返回的外部文档只展示一行
+                continue;
+            }
+            items.add(toExternalVo(conn, doc.kbId(), doc.status()));
+        }
+        return new KbDocumentListVo(items, externalUnavailable, externalMessage);
+    }
+
+    /** 拉外部文档的目标知识库：只允许连接勾选允许的库；指定 kbId 不在允许范围返回空 */
+    private List<String> resolveExternalKbIds(Set<String> allowedKbIds, String requestedKbId) {
+        if (requestedKbId != null) {
+            return allowedKbIds.contains(requestedKbId) ? List.of(requestedKbId) : List.of();
+        }
+        return new ArrayList<>(allowedKbIds);
+    }
+
+    private static Set<String> normalizeAllowedKbIds(List<String> allowed) {
+        Set<String> out = new LinkedHashSet<>();
+        if (allowed == null) {
+            return out;
+        }
+        for (String id : allowed) {
+            if (id != null && !id.isBlank()) {
+                out.add(id.trim());
+            }
+        }
+        return out;
+    }
+
+    /** 分页拉取单个知识库的外部文档，直到返回短页或达到安全上限 */
+    private void pullExternalDocuments(KbConnection conn, KnowledgeProvider provider, String plainKey,
+                                       String targetKbId, List<ExternalDocument> sink) {
+        for (int page = 1; page <= EXTERNAL_LIST_MAX_PAGES; page++) {
+            List<KbDocumentStatus> batch = provider.listDocuments(conn, plainKey, targetKbId,
+                page, EXTERNAL_LIST_PAGE_SIZE);
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
+            for (KbDocumentStatus status : batch) {
+                if (status == null || status.externalDocId() == null
+                    || status.externalDocId().isBlank()) {
+                    continue;
+                }
+                sink.add(new ExternalDocument(targetKbId, status));
+            }
+            if (batch.size() < EXTERNAL_LIST_PAGE_SIZE) {
+                break;
+            }
+        }
+    }
+
+    private void mergeExternalStatus(String tenantId, Long userId, KbDocument row,
+                                     KbDocumentStatus status) {
+        if (status == null || status.uploadStatus() == null) {
+            return;
+        }
+        String statusValue = KbDocumentStatus.normalizeParseStatus(status.uploadStatus());
+        String errorMessage = status.errorMessage();
+        boolean statusChanged = !statusValue.equals(row.getUploadStatus());
+        boolean errorChanged = !equalNullable(errorMessage, row.getErrorMessage());
+        if (!statusChanged && !errorChanged) {
+            return;
+        }
+        try {
+            documentMapper.updateStatus(tenantId, row.getId(), statusValue, errorMessage, userId);
+        } catch (RuntimeException e) {
+            // 状态回写失败不阻断列表读取，保留台账原状态
+            log.warn("知识库文档状态回写失败 docId={} type={}", row.getId(),
+                e.getClass().getSimpleName());
+            return;
+        }
+        row.setUploadStatus(statusValue);
+        row.setErrorMessage(errorMessage);
+        row.setUpdateBy(userId);
+    }
+
+    private static String externalKey(String kbId, String externalDocId) {
+        return (kbId == null ? "" : kbId) + '\u0000' + (externalDocId == null ? "" : externalDocId);
+    }
+
+    private static KbDocumentVo toExternalVo(KbConnection conn, String kbId, KbDocumentStatus status) {
+        String fileName = KbSnippetSanitizer.sanitizeLabel(status.fileName(), 120);
+        if (fileName.isBlank()) {
+            fileName = UNTITLED_FILE_NAME;
+        }
+        String errorMessage = status.errorMessage();
+        if (errorMessage != null && errorMessage.isBlank()) {
+            errorMessage = null;
+        }
+        return new KbDocumentVo(
+            null,
+            conn.getId(),
+            kbId,
+            status.externalDocId(),
+            fileName,
+            null,
+            null,
+            KbDocumentStatus.normalizeParseStatus(status.uploadStatus()),
+            errorMessage,
+            null,
+            null,
+            KbDocumentVo.ORIGIN_EXTERNAL,
+            true);
+    }
+
+    private record ExternalDocument(String kbId, KbDocumentStatus status) {
     }
 
     /** 重试解析失败的文档（仅 FAILED 且有外部编号） */
@@ -332,87 +499,6 @@ public class AssistantKbDocumentService {
         }
     }
 
-    private void refreshExternalStatuses(String tenantId, Long userId, KbConnection conn,
-                                         List<KbDocument> rows) {
-        long now = System.currentTimeMillis();
-        Long last = lastRefreshAt.get(conn.getId());
-        if (last != null && now - last < statusRefreshMinIntervalMs) {
-            return;
-        }
-        Map<String, List<KbDocument>> byKb = new LinkedHashMap<>();
-        boolean anyRefreshable = false;
-        for (KbDocument row : rows) {
-            if (row.getKbId() == null || row.getKbId().isBlank()
-                || row.getExternalDocId() == null || row.getExternalDocId().isBlank()) {
-                continue;
-            }
-            byKb.computeIfAbsent(row.getKbId(), key -> new ArrayList<>()).add(row);
-            if (isRefreshable(row.getUploadStatus())) {
-                anyRefreshable = true;
-            }
-        }
-        if (!anyRefreshable) {
-            return;
-        }
-        String plainKey = null;
-        for (Map.Entry<String, List<KbDocument>> entry : byKb.entrySet()) {
-            try {
-                KnowledgeProvider provider = providerRegistry.requireAvailable(conn.getProvider());
-                if (plainKey == null) {
-                    plainKey = connectionService.decryptCredential(conn);
-                }
-                // 配额最多 500 篇，必须逐页刷新，不能只拉第一页 100 条
-                int maxPages = (int) Math.max(1L,
-                    (maxDocuments + STATUS_REFRESH_PAGE_SIZE - 1) / STATUS_REFRESH_PAGE_SIZE);
-                for (int page = 1; page <= maxPages; page++) {
-                    List<KbDocumentStatus> external = provider.listDocuments(conn, plainKey,
-                        entry.getKey(), page, STATUS_REFRESH_PAGE_SIZE);
-                    mergeStatuses(tenantId, userId, entry.getValue(), external);
-                    if (external == null || external.size() < STATUS_REFRESH_PAGE_SIZE) {
-                        break;
-                    }
-                }
-            } catch (RuntimeException e) {
-                // 外库刷新失败保留台账，不阻断列表
-                log.warn("知识库文档状态刷新失败 connectionId={} kbId={} type={}", conn.getId(),
-                    entry.getKey(), e.getClass().getSimpleName());
-            }
-        }
-        lastRefreshAt.put(conn.getId(), now);
-    }
-
-    private void mergeStatuses(String tenantId, Long userId, List<KbDocument> rows,
-                               List<KbDocumentStatus> external) {
-        if (external == null || external.isEmpty()) {
-            return;
-        }
-        Map<String, KbDocumentStatus> byExternalId = new LinkedHashMap<>();
-        for (KbDocumentStatus status : external) {
-            if (status != null && status.externalDocId() != null) {
-                byExternalId.put(status.externalDocId(), status);
-            }
-        }
-        for (KbDocument row : rows) {
-            KbDocumentStatus status = byExternalId.get(row.getExternalDocId());
-            if (status == null || status.uploadStatus() == null) {
-                continue;
-            }
-            boolean statusChanged = !status.uploadStatus().equals(row.getUploadStatus());
-            boolean errorChanged = !equalNullable(status.errorMessage(), row.getErrorMessage());
-            if (statusChanged || errorChanged) {
-                documentMapper.updateStatus(tenantId, row.getId(), status.uploadStatus(),
-                    status.errorMessage(), userId);
-                row.setUploadStatus(status.uploadStatus());
-                row.setErrorMessage(status.errorMessage());
-                row.setUpdateBy(userId);
-            }
-        }
-    }
-
-    private static boolean isRefreshable(String status) {
-        return KbDocumentStatus.UPLOADING.equals(status) || KbDocumentStatus.PARSING.equals(status);
-    }
-
     private static boolean equalNullable(String a, String b) {
         return a == null ? b == null : a.equals(b);
     }
@@ -470,6 +556,8 @@ public class AssistantKbDocumentService {
             row.getUploadStatus(),
             row.getErrorMessage(),
             row.getCreateTime(),
-            row.getUpdateTime());
+            row.getUpdateTime(),
+            KbDocumentVo.ORIGIN_LOCAL,
+            false);
     }
 }

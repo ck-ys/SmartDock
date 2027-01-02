@@ -519,8 +519,6 @@
           <IconSpan :name="filePanel.state.open ? 'panel-right-close' : 'panel-right-open'" :size="16" />
         </button>
       </div>
-      <!-- W6 F1：选中审慎专家时在会话区顶部显示审慎横幅（内容见 CautiousExpertBanner；非审慎不渲染） -->
-      <CautiousExpertBanner v-if="variant === 'agent' && selectedExpert" :expert="selectedExpert" />
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
            条件与 agEmpty 同一份（原来内联写了一遍，两处改一处忘一处就会「标题在、技能条不在」） -->
       <slot v-if="agEmpty" name="intro" />
@@ -548,8 +546,6 @@
         </button>
         <el-tag v-if="selected?.status === 'ARCHIVED'" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
       </div>
-
-      <CautiousExpertBanner v-if="variant !== 'agent' && selectedExpert" :expert="selectedExpert" />
 
       <!-- Q6-B（拍板 2026-10-10）：补 :full 统一口径（900 居中 24padding，与全屏一致；此前满宽 14padding 两套口径） -->
       <msg-flow
@@ -583,6 +579,10 @@
         :hide-last-error="!!dockSource"
         :subagent-mode="variant === 'agent'"
         :edit-enabled="editEnabled"
+        :can-use-default-model="composerModelState.canUseDefault"
+        :current-is-default="composerModelState.currentIsDefault"
+        @open-model-picker="onOpenModelPickerFromCard"
+        @retry-with-default="onRetryWithDefault"
         @edit-begin="onEditBegin"
         @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
@@ -660,6 +660,15 @@
         </div>
       </div>
 
+      <!-- Q6-1（2026-12-31 拍板）：审慎专家首次提醒卡——非模态、不遮罩、不抢焦点、不挡输入；
+           原顶部橙色审慎横幅不再挂载，顶部占位高度 0 -->
+      <CautiousExpertReminder
+        ref="cautiousReminderRef"
+        :expert="selectedExpert"
+        :identity="identity"
+        :scope="activeScope"
+      />
+
       <!-- v-show 而不是 v-if：草稿/队列/附件/--dcs-col-max 都要保活（宽度不跳、状态不丢） -->
       <!-- 题8 甲（2026-11-06 对齐线）：反问/确认卡出现时输入框 display:none 但保留挂载
            （ZCode ConversationComposer.tsx:2708-2723 同款）；草稿与编辑器状态不丢，作答完原地回来 -->
@@ -676,6 +685,7 @@
         :agent-workspace="variant === 'agent'"
         :draft-scope="draftScope"
         :col-max="variant === 'agent' ? agentColMax : undefined"
+        :cautious-expert="selectedExpert"
         @draft-change="draftText = $event"
         @send="onSend"
         @edit-submit="onEditSubmit"
@@ -695,6 +705,8 @@
         @folder-upload="openFolderUpload($event)"
         @view-files="onViewFiles"
         @compacted="onCompacted"
+        @cautious-detail="openCautiousReminder"
+        @model-state="onComposerModelState"
       />
 
       <!-- 平台转向 STEP 3（2026-12-14）：会话页没接入模型——输入框已收起，这里由宿主在原位放一条说明
@@ -1085,7 +1097,7 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
 import AgentCommandPalette from '@/components/Assistant/AgentCommandPalette.vue';
-import CautiousExpertBanner from './CautiousExpertBanner.vue';
+import CautiousExpertReminder from './CautiousExpertReminder.vue';
 import { paletteShortcutLabel } from '@/components/Assistant/agentPalette';
 import { deleteConversationConfirm } from '@/components/Assistant/conversationManagement';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
@@ -1204,6 +1216,10 @@ const scopeTick = ref(0);
 const identity = computed(() => {
   scopeTick.value;
   return identityFromUser(userStore);
+});
+const activeScope = computed(() => {
+  scopeTick.value;
+  return getActiveScope();
 });
 ensureAssistantScope(identity.value);
 initConvPins(identity.value, getActiveScope());
@@ -2957,6 +2973,28 @@ watch(pendingAsk, (v, old) => {
   }
 });
 const composerRef = ref<InstanceType<typeof Composer>>();
+const cautiousReminderRef = ref<InstanceType<typeof CautiousExpertReminder>>();
+/** Q6-1：输入框下方灰字「详情 ›」→ 手动打开非模态审慎提醒卡（不受已读限制） */
+function openCautiousReminder() {
+  cautiousReminderRef.value?.open();
+}
+/** Q4/Q5：Composer 实时上报的模型状态——当前是否管理员默认 / 默认模型是否可用 */
+const composerModelState = ref({ currentIsDefault: false, canUseDefault: false });
+function onComposerModelState(s: { currentIsDefault: boolean; canUseDefault: boolean }) {
+  composerModelState.value = s;
+}
+/** Q4：提示卡「换一个模型」→ 只打开输入条模型选择器（不自动重发） */
+function onOpenModelPickerFromCard() {
+  composerRef.value?.openModelPicker?.();
+}
+/** Q4：提示卡「用默认模型再问一次」→ 切回管理员默认模型并按原问题重发一次（发送中不重复触发） */
+function onRetryWithDefault(q: string) {
+  if (!q || state.sending) {
+    return;
+  }
+  composerRef.value?.switchToDefault?.();
+  onSend(q, '');
+}
 const capsuleRef = ref<{ hasOpenPop?: () => boolean; escClosePop?: () => boolean } | null>(null);
 // 反问卡答完/超时后把焦点还给输入框（与确认卡同口径；卡与 composer 共用同一块 dock）
 watch(askCard, (v, old) => {

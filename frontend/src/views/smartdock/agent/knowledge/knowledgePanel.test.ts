@@ -106,8 +106,29 @@ function makeDoc(over: Record<string, unknown> = {}) {
     errorMessage: null,
     createTime: '2026-12-23 14:00:00',
     updateTime: '2026-12-23 14:00:00',
+    origin: 'LOCAL',
+    readOnly: false,
     ...over
   };
+}
+
+function makeExternalDoc(over: Record<string, unknown> = {}) {
+  return makeDoc({
+    id: null,
+    connectionId: null,
+    kbId: 'kb-1',
+    externalDocId: 'ext-1',
+    fileName: '外部文档.pdf',
+    uploadStatus: 'READY',
+    errorMessage: null,
+    origin: 'EXTERNAL',
+    readOnly: true,
+    ...over
+  });
+}
+
+function listVo(items: unknown[], over: Record<string, unknown> = {}) {
+  return { items, externalUnavailable: false, externalMessage: null, ...over };
 }
 
 const DOCS_KB1 = [
@@ -253,14 +274,14 @@ function openAdvanced(root: HTMLElement): void {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   kbApi.listKbProviders.mockResolvedValue(PROVIDERS.map((p) => ({ ...p, capabilities: { ...p.capabilities } })));
   kbApi.getKbConnection.mockResolvedValue({ ...CONN, allowedKbIds: [...CONN.allowedKbIds], kbNames: { ...CONN.kbNames } });
   kbApi.listKbKnowledgeBases.mockResolvedValue(KBS.map((k) => ({ ...k })));
   kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
-    if (kbId === 'kb-2') return DOCS_KB2.map((d) => ({ ...d }));
-    if (kbId === 'kb-3') return [];
-    return DOCS_KB1.map((d) => ({ ...d }));
+    if (kbId === 'kb-2') return listVo(DOCS_KB2.map((d) => ({ ...d })));
+    if (kbId === 'kb-3') return listVo([]);
+    return listVo(DOCS_KB1.map((d) => ({ ...d })));
   });
   kbApi.testKbConnection.mockResolvedValue({
     status: 'CONNECTED',
@@ -768,9 +789,9 @@ describe('KnowledgePanel：成员只读（Q6-1）', () => {
 
 describe('KnowledgePanel：文档重试 / 删除 / 失败原因', () => {
   it('解析失败：红标 + 原因行 + 重试；重试成功转解析中', async () => {
-    kbApi.listKbDocuments.mockResolvedValueOnce([
-      makeDoc({ id: 5, fileName: '坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '文件可能已损坏' })
-    ]);
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 5, fileName: '坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '文件可能已损坏' })])
+    );
     const root = await mount();
     let text = textOf(root);
     expect(text).toContain('坏文件.pdf');
@@ -788,9 +809,9 @@ describe('KnowledgePanel：文档重试 / 删除 / 失败原因', () => {
   });
 
   it('解析失败但没有外部文档编号：不显示重试按钮，提示删除后重新上传', async () => {
-    kbApi.listKbDocuments.mockResolvedValueOnce([
-      makeDoc({ id: 6, externalDocId: null, fileName: '无编号.pdf', uploadStatus: 'FAILED', errorMessage: '上传中断' })
-    ]);
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 6, externalDocId: null, fileName: '无编号.pdf', uploadStatus: 'FAILED', errorMessage: '上传中断' })])
+    );
     const root = await mount();
     const text = textOf(root);
     expect(text).toContain('解析失败：上传中断；请删除后重新上传。');
@@ -819,12 +840,187 @@ describe('KnowledgePanel：文档重试 / 删除 / 失败原因', () => {
   });
 });
 
+describe('KnowledgePanel：Q3 同源文档列表（外部只读 / 副标题 / 降级 / 旧响应兼容）', () => {
+  it('管理员：本地与外部混排；外部行标「外部上传」、操作 — 带提示、无删除/重试；副标题按 origin 计数', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([
+        makeDoc({ id: 11, externalDocId: 'doc-11', fileName: '本地制度.pdf', uploadStatus: 'FAILED', errorMessage: '文件损坏' }),
+        makeExternalDoc({ externalDocId: 'ext-21', fileName: '外部上传制度.pdf', uploadStatus: 'READY' }),
+        makeExternalDoc({ externalDocId: 'ext-22', fileName: '外部失败文档.pdf', uploadStatus: 'FAILED', errorMessage: '外部解析失败' })
+      ])
+    );
+    const root = await mount();
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，2 份为外部上传（只读）');
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row')) as HTMLElement[];
+    expect(rows).toHaveLength(3);
+
+    // 本地失败行：重试 / 删除与失败原因行为保持不变
+    expect(rows[0].textContent).toContain('本地制度.pdf');
+    expect(rows[0].textContent).not.toContain('外部上传');
+    expect(buttonByText(rows[0], '重试')).not.toBeNull();
+    expect(buttonByText(rows[0], '删除')).not.toBeNull();
+
+    // 外部行：文字标签 + 操作 — + title 提示，不出现可点的删除/重试
+    const extReady = rows[1];
+    expect(extReady.textContent).toContain('外部上传');
+    expect(extReady.textContent).toContain('外部上传制度.pdf');
+    const ops = extReady.querySelector('.kp-doc-ops') as HTMLElement;
+    expect((ops.textContent ?? '').trim()).toBe('—');
+    expect(ops.querySelectorAll('button').length).toBe(0);
+    expect(ops.querySelector('[title]')?.getAttribute('title')).toBe('非本系统上传，请到知识库服务里管理');
+    expect(buttonByText(extReady, '删除')).toBeNull();
+    expect(buttonByText(extReady, '重试')).toBeNull();
+
+    const extFailed = rows[2];
+    expect(extFailed.textContent).toContain('外部上传');
+    expect((extFailed.querySelector('.kp-doc-ops')?.textContent ?? '').trim()).toBe('—');
+    expect(buttonByText(extFailed, '重试')).toBeNull();
+    expect(buttonByText(extFailed, '删除')).toBeNull();
+
+    const reasonRows = Array.from(root.querySelectorAll('tr.kp-doc-reason-row')).map((r) => textOf(r as HTMLElement));
+    expect(reasonRows.some((t) => t.includes('文件损坏') && t.includes('点「重试」'))).toBe(true);
+    // 外部失败行只给失败原因，不追加「非本系统上传」/「点重试」等未授权引导（审查 B-08 / C 线）
+    const extReason = reasonRows.find((t) => t.includes('外部解析失败'));
+    expect(extReason).toBeTruthy();
+    expect(extReason).not.toContain('非本系统上传');
+    expect(extReason).not.toContain('点「重试」');
+    expect(extReason).not.toContain('删除后重新上传');
+    expect(kbApi.retryKbDocument).not.toHaveBeenCalled();
+    expect(kbApi.deleteKbDocument).not.toHaveBeenCalled();
+    expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
+  });
+
+  it('管理员：全部外部上传时副标题显示 0 份本地（0 也显示）', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([
+        makeExternalDoc({ externalDocId: 'ext-31', fileName: '外部一.pdf' }),
+        makeExternalDoc({ externalDocId: 'ext-32', fileName: '外部二.pdf' })
+      ])
+    );
+    const root = await mount();
+    expect(textOf(root)).toContain('其中 0 份经本系统上传，2 份为外部上传（只读）');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
+  });
+
+  it('成员只读：同源展示外部行（标签 / 操作 — 带提示 / 副标题），正常态仍无任何按钮', async () => {
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
+      if (kbId === 'kb-2') return listVo([makeDoc({ id: 3, kbId: 'kb-2', fileName: '合同模板2026.docx' })]);
+      return listVo([
+        makeDoc({ id: 1, kbId: 'kb-1', fileName: '员工手册2026.pdf' }),
+        makeExternalDoc({ kbId: 'kb-1', externalDocId: 'ext-41', fileName: '外部制度.pdf', uploadStatus: 'PARSING' })
+      ]);
+    });
+    const root = await mount({ canManage: false });
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，1 份为外部上传（只读）');
+    expect(root.querySelectorAll('button').length).toBe(0);
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row')) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).not.toContain('外部上传');
+    expect(rows[1].textContent).toContain('外部上传');
+    expect(rows[1].textContent).toContain('外部制度.pdf');
+    const ops = rows[1].querySelector('.kp-doc-ops') as HTMLElement;
+    expect((ops.textContent ?? '').trim()).toBe('—');
+    expect(ops.querySelector('[title]')?.getAttribute('title')).toBe('非本系统上传，请到知识库服务里管理');
+    expect(rows[0].querySelector('.kp-doc-ops [title]')).toBeNull();
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('3 份（制度手册 2 份 · 合同模板 1 份）');
+  });
+
+  it('成员只读：外部失败文档只显示原因行，没有重试/删除按钮', async () => {
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
+      if (kbId === 'kb-2') return listVo([]);
+      return listVo([
+        makeExternalDoc({
+          kbId: 'kb-1',
+          externalDocId: 'ext-51',
+          fileName: '外部坏文件.pdf',
+          uploadStatus: 'FAILED',
+          errorMessage: '外部服务解析失败'
+        })
+      ]);
+    });
+    const root = await mount({ canManage: false });
+    const text = textOf(root);
+    expect(text).toContain('外部上传');
+    expect(text).toContain('解析失败');
+    expect(text).toContain('解析失败：外部服务解析失败。');
+    expect(text).not.toContain('非本系统上传，请到知识库服务里管理');
+    expect(buttonByText(root, '重试')).toBeNull();
+    expect(root.querySelectorAll('button').length).toBe(0);
+  });
+
+  it('externalUnavailable=true：保留本地行 + 文档区上方提示（优先 externalMessage），提示条无按钮；不弹窗不报错', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 61, fileName: '本地保留.pdf', uploadStatus: 'READY' })], {
+        externalUnavailable: true,
+        externalMessage: '知识库服务连接超时'
+      })
+    );
+    const root = await mount();
+    const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
+    expect(notice).not.toBeNull();
+    expect(notice.getAttribute('role')).toBe('status');
+    expect(notice.textContent).toContain('知识库服务连接超时');
+    expect(notice.querySelector('button')).toBeNull();
+    expect(textOf(root)).not.toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).toContain('本地保留.pdf');
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
+    expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('externalUnavailable=true 且 externalMessage 为空：显示缺省文案', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 62, fileName: '本地保留.pdf' })], { externalUnavailable: true, externalMessage: null })
+    );
+    const root = await mount();
+    const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
+    expect(notice).not.toBeNull();
+    expect(notice.textContent).toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+  });
+
+  it('成员只读：externalUnavailable=true 时保留本地行并显示提示，提示条无按钮', async () => {
+    let calls = 0;
+    kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
+      calls++;
+      if (kbId === 'kb-2') return listVo([]);
+      if (calls === 1) {
+        return listVo([makeDoc({ id: 71, kbId: 'kb-1', fileName: '本地保留.pdf' })], {
+          externalUnavailable: true,
+          externalMessage: '外部服务暂时不可用'
+        });
+      }
+      return listVo([
+        makeDoc({ id: 71, kbId: 'kb-1', fileName: '本地保留.pdf' }),
+        makeExternalDoc({ kbId: 'kb-1', externalDocId: 'ext-71', fileName: '成员恢复外部.pdf' })
+      ]);
+    });
+    const root = await mount({ canManage: false });
+    const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
+    expect(notice).not.toBeNull();
+    expect(notice.textContent).toContain('外部服务暂时不可用');
+    expect(notice.querySelector('button')).toBeNull();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).toContain('本地保留.pdf');
+  });
+
+  it('兼容旧响应（后端仍返回数组）：按全 LOCAL 渲染、无外部提示，不崩', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce([makeDoc({ id: 81, fileName: '旧响应文档.pdf' })]);
+    const root = await mount();
+    expect(root.querySelector('.kp-doc-external-notice')).toBeNull();
+    expect(textOf(root)).toContain('旧响应文档.pdf');
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+  });
+});
+
 describe('KnowledgePanel：轮询只在解析中 / 上传中运行，隐藏与卸载即停', () => {
   it('解析中每 3 秒按当前 kbId 刷新一次；全部就绪后停表', async () => {
     vi.useFakeTimers();
     kbApi.listKbDocuments
-      .mockResolvedValueOnce([makeDoc({ id: 2, uploadStatus: 'PARSING' })])
-      .mockResolvedValueOnce([makeDoc({ id: 2, uploadStatus: 'READY' })]);
+      .mockResolvedValueOnce(listVo([makeDoc({ id: 2, uploadStatus: 'PARSING' })]))
+      .mockResolvedValueOnce(listVo([makeDoc({ id: 2, uploadStatus: 'READY' })]));
     const root = await mount();
     expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(1);
     expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
@@ -839,7 +1035,7 @@ describe('KnowledgePanel：轮询只在解析中 / 上传中运行，隐藏与�
 
   it('页面隐藏时停表；回到可见立刻补一次；卸载后不再请求', async () => {
     vi.useFakeTimers();
-    kbApi.listKbDocuments.mockResolvedValue([makeDoc({ id: 2, uploadStatus: 'PARSING' })]);
+    kbApi.listKbDocuments.mockResolvedValue(listVo([makeDoc({ id: 2, uploadStatus: 'PARSING' })]));
     await mount();
     expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(1);
 
@@ -885,6 +1081,34 @@ describe('KnowledgePanel：加载失败与重试', () => {
     await flush();
     expect(root.querySelector('.kp-kb-error')).toBeNull();
     expect(root.querySelectorAll('input.kp-kb-check')).toHaveLength(3);
+  });
+
+  it('知识库列表失败但连接里已保存允许库：仍按该库显示本地文档与降级提示', async () => {
+    kbApi.listKbKnowledgeBases.mockRejectedValueOnce(new Error('知识库服务异常（503）'));
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 71, fileName: '本地保留.pdf', uploadStatus: 'READY' })], {
+        externalUnavailable: true,
+        externalMessage: '知识库服务暂不可用，下面只显示本系统上传的文档'
+      })
+    );
+    const root = await mount();
+    expect(root.querySelector('.kp-kb-error')?.textContent).toContain('知识库服务异常（503）');
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toBe('文档 · 制度手册');
+    const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
+    expect(notice?.textContent).toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).toContain('本地保留.pdf');
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
+    expect((root.querySelector('.kp-doc-external-notice') as HTMLElement).querySelector('button')).toBeNull();
+
+    // 服务恢复：点左栏「重试」重新拉库列表，成功后再刷文档列表——左右两栏一起恢复，不留旧 503
+    (root.querySelector('button.kp-kb-retry') as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector('.kp-kb-error')).toBeNull();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('.kp-doc-external-notice')).toBeNull();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
   });
 
   it('文档列表失败：局部错误 + 重试；重试成功显示文档', async () => {

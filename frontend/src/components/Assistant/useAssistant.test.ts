@@ -2639,3 +2639,127 @@ describe('外接知识库（二期之二 WP4-B）：knowledge_search 引用合�
     expect(turn.knowledgeStatus ?? null).toBeNull();
   });
 });
+
+describe('Q1 系统先查知识库：CUSTOM knowledge_pre_search 事件', () => {
+  async function startTurn(question = '员工年假有几天？') {
+    const ctx = setup();
+    ctx.a.state.gateDone = true;
+    ctx.a.send(question);
+    await Promise.resolve();
+    return { ...ctx, turn: ctx.a.cur()! };
+  }
+
+  it('OK：写入预查标记与状态，按 index 合并引用，过滤危险 URL 与越界/非法项', async () => {
+    const { turn } = await startTurn();
+    expect(turn.knowledgePreSearch ?? false).toBe(false);
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'OK',
+      query: '员工年假有几天',
+      references: [
+        { index: 2, fileName: '考勤与休假制度.docx', snippet: '年假申请提前 3 个工作日', page: 3, kbName: '制度手册', score: 0.79 },
+        { index: 1, fileName: '员工手册2026.pdf', snippet: '满 1 年不满 10 年 5 天', page: 12, kbName: '制度手册', score: 0.86, sourceUrl: 'javascript:alert(1)' },
+        { index: 11, fileName: '越界.pdf', snippet: '不应展示' },
+        { index: 0, fileName: '非法.pdf', snippet: '不应展示' },
+        null
+      ]
+    });
+    expect(turn.knowledgePreSearch).toBe(true);
+    expect(turn.knowledgeStatus).toBe('OK');
+    expect(turn.knowledgeSources?.map((s) => s.index)).toEqual([1, 2]);
+    expect(turn.knowledgeSources?.[0].sourceUrl).toBeUndefined();
+    expect(turn.knowledgeSources?.[1].page).toBe(3);
+  });
+
+  it('EMPTY / DEGRADED 不合并引用；BLOCKED 清空既有引用并走阻断状态', async () => {
+    const empty = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'EMPTY',
+      references: [{ index: 1, fileName: 'fake.pdf', snippet: '不应被采用' }]
+    });
+    expect(empty.turn.knowledgePreSearch).toBe(true);
+    expect(empty.turn.knowledgeStatus).toBe('EMPTY');
+    expect(empty.turn.knowledgeSources ?? []).toEqual([]);
+
+    const degraded = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'DEGRADED',
+      references: [{ index: 1, fileName: 'fake.pdf', snippet: '不应被采用' }]
+    });
+    expect(degraded.turn.knowledgePreSearch).toBe(true);
+    expect(degraded.turn.knowledgeStatus).toBe('DEGRADED');
+    expect(degraded.turn.knowledgeSources ?? []).toEqual([]);
+
+    const blocked = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'OK',
+      references: [{ index: 1, fileName: 'a.pdf', snippet: 'a' }]
+    });
+    expect(blocked.turn.knowledgeSources?.length).toBe(1);
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'BLOCKED',
+      references: [{ index: 2, fileName: 'b.pdf', snippet: 'b' }]
+    });
+    expect(blocked.turn.knowledgePreSearch).toBe(true);
+    expect(blocked.turn.knowledgeStatus).toBe('BLOCKED');
+    expect(blocked.turn.knowledgeSources ?? []).toEqual([]);
+  });
+
+  it('OK 但无合法引用按 EMPTY 处理，不假报命中', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', { status: 'OK', references: 'oops' });
+    expect(turn.knowledgePreSearch).toBe(true);
+    expect(turn.knowledgeStatus).toBe('EMPTY');
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+  });
+
+  it('非法/缺失字段事件被忽略；旧后端不发明该事件时保持现状', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', null);
+    liveHandlers!.onCustom?.('knowledge_pre_search', 'garbage');
+    liveHandlers!.onCustom?.('knowledge_pre_search', { status: 'WEIRD', references: [{ index: 1, fileName: 'a.pdf' }] });
+    liveHandlers!.onCustom?.('knowledge_pre_search', { references: [{ index: 1, fileName: 'a.pdf' }] });
+    liveHandlers!.onCustom?.('knowledge_pre_search', []);
+    expect(turn.knowledgePreSearch ?? false).toBe(false);
+    expect(turn.knowledgeStatus ?? null).toBeNull();
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+  });
+
+  it('事件值可为 JSON 字符串（含双层编码）', async () => {
+    const { turn } = await startTurn();
+    const payload = { status: 'OK', query: '年假', references: [{ index: 1, fileName: 'a.pdf', snippet: 's' }] };
+    liveHandlers!.onCustom?.('knowledge_pre_search', JSON.stringify(payload));
+    expect(turn.knowledgePreSearch).toBe(true);
+    expect(turn.knowledgeStatus).toBe('OK');
+    expect(turn.knowledgeSources?.map((s) => s.index)).toEqual([1]);
+
+    const second = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', JSON.stringify(JSON.stringify(payload)));
+    expect(second.turn.knowledgePreSearch).toBe(true);
+    expect(second.turn.knowledgeSources?.map((s) => s.index)).toEqual([1]);
+  });
+
+  it('预查后再自查 knowledge_search：来源按既有规则合并去重（同 index 后到覆盖），仍保留系统先查标记', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onCustom?.('knowledge_pre_search', {
+      status: 'OK',
+      references: [{ index: 1, fileName: 'pre.pdf', snippet: 'pre' }]
+    });
+    expect(turn.knowledgeStatus).toBe('OK');
+    liveHandlers!.onToolStart?.('tc-k1', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-k1',
+      JSON.stringify({
+        tool: 'knowledge_search',
+        status: 'OK',
+        references: [
+          { index: 1, fileName: 'tool.pdf', snippet: 'tool' },
+          { index: 2, fileName: 'extra.pdf', snippet: 'extra' }
+        ]
+      })
+    );
+    expect(turn.knowledgePreSearch).toBe(true);
+    expect(turn.knowledgeStatus).toBe('OK');
+    expect(turn.knowledgeSources?.map((s) => s.index)).toEqual([1, 2]);
+    expect(turn.knowledgeSources?.[0].fileName).toBe('tool.pdf');
+  });
+});

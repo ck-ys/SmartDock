@@ -26,6 +26,7 @@ import com.smartdock.service.support.AiTokenUsageSnapshot;
 import com.smartdock.service.support.TenantWalletService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.support.AssistantRunIssues;
+import com.smartdock.assistant.support.DailyQuotaDetector;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
@@ -130,6 +131,13 @@ public class BillingModelDecorator implements Model {
     /** 2026-11-11 Q2-2 补丁：模型失败侧落问题行用（null=侧车/单测，不落） */
     private RunLedgerService runLedgerService;
 
+    /** 2026-12-31 Q4：模型失败同步终局化回调（null=旧路径，仅落问题行不终局化） */
+    private ModelFailureFinalizer failureFinalizer;
+
+    /** 2026-12-31 Q4 审查回修：本实例模型流订阅代次——只有最新一次订阅的迟到错误才允许终局化，
+     *  旧轮迟到 doOnError 不许把同 thread 新一轮正常 RUNNING 误判 FAILED */
+    private final AtomicLong streamGeneration = new AtomicLong();
+
     /** 两层账本批 glm54 P1：自动化运行号（构造时捕获；null=非自动化调用） */
     private Long automationRunId;
 
@@ -209,6 +217,22 @@ public class BillingModelDecorator implements Model {
         return this;
     }
 
+    /** 模型失败同步终局化回调：把 run 迁到 FAILED 并落问题行、退回合（主链注入） */
+    @FunctionalInterface
+    public interface ModelFailureFinalizer {
+        void finalizeFailure(String runId, String code, String detail);
+    }
+
+    /**
+     * 2026-12-31 Q4：注入模型失败同步终局化回调。AgentScope 对服务商错误只发 RUN_STARTED 就
+     * 收流，run 行会挂到 60s 收割前一直 RUNNING，用户点「再问一次」被 409「上一轮回答还在
+     * 生成中」挡住；装饰器是错误必经之路，在此同步把 run 终局化并落问题行。null=旧行为。
+     */
+    public BillingModelDecorator failureFinalizer(ModelFailureFinalizer finalizer) {
+        this.failureFinalizer = finalizer;
+        return this;
+    }
+
     public BillingModelDecorator(Model delegate, AiConfig config, Long userId,
                                  AiBillingService billingService, TenantWalletService walletService,
                                  IAiModelPriceService priceService, AssistantCostLedger costLedger) {
@@ -239,11 +263,16 @@ public class BillingModelDecorator implements Model {
      * 在途 run 不落。走带闸门入口（终审 P2-1）：反查与落库之间 run 若已终局化/换发
      * 新轮，服务端回查状态后丢弃，防幽灵问题行。异常全吞：问题行绝不连坐计费主流。
      */
-    private void recordModelFailureIssue(Throwable err) {
+    private void recordModelFailureIssue(Throwable err, long generation) {
         if (runLedgerService == null || threadKey == null || threadKey.isBlank()) {
             return;
         }
         try {
+            if (failureFinalizer != null && generation != streamGeneration.get()) {
+                // 旧订阅迟到错误（取消/中断后延迟到达）：当前已有更新的模型流订阅，
+                // 不能按 thread 最新 RUNNING 反查去终局化新一轮的 run
+                return;
+            }
             String runId = runLedgerService.latestRunningRunIdOfThread(config.getTenantId(), userId, threadKey);
             if (runId == null) {
                 return;
@@ -252,8 +281,17 @@ public class BillingModelDecorator implements Model {
             // exhausted" 不含特征词，根因（401/429/超时）才判得出码；suppressed
             // 也纳入（429 常埋在 suppressed，见 isQuotaLike 同款口径）
             String signature = failureSignature(err);
-            String code = AssistantRunIssues.classify(null, signature);
-            runLedgerService.recordRunIssueForRunningRun(runId, code, signature);
+            // 2026-12-31 Q4：当天免费额度用完单独成码（直接扫完整异常链，避免 600 字签名截断漏判）
+            String code = DailyQuotaDetector.isDailyQuota(err)
+                ? AssistantRunIssues.QUOTA_DAILY
+                : AssistantRunIssues.classify(null, signature);
+            if (failureFinalizer != null) {
+                // 2026-12-31 Q4：同步终局化（FAILED + 问题行 + 退款），避免 run 一直 RUNNING
+                // 挡住用户立刻点「再问一次」；走回调而不是再落一条问题行，防同 run 双行
+                failureFinalizer.finalizeFailure(runId, code, signature);
+            } else {
+                runLedgerService.recordRunIssueForRunningRun(runId, code, signature);
+            }
         } catch (Exception e) {
             log.warn("[AssistantBilling] 模型失败问题行落库跳过(不影响主流): {}", e.getMessage());
         }
@@ -415,6 +453,7 @@ public class BillingModelDecorator implements Model {
             }
         }
         long seq = serverSeq.incrementAndGet();
+        final long generation = streamGeneration.incrementAndGet();
         long startAt = System.currentTimeMillis();
         AtomicReference<ChatUsage> lastUsage = new AtomicReference<>();
         AtomicLong replyChars = new AtomicLong();
@@ -452,7 +491,7 @@ public class BillingModelDecorator implements Model {
                 }
                 // 2026-11-11 Q2-2 补丁：服务商故障侧的问题行捕获（须在下方 onErrorMap
                 // 之前——doOnError 天然在映射前，拿到的还是原始错误）
-                recordModelFailureIssue(err);
+                recordModelFailureIssue(err, generation);
             })
             .doOnComplete(() -> {
                 if (keyPool != null) {
@@ -464,11 +503,24 @@ public class BillingModelDecorator implements Model {
             // 真实原因是额度或频率封顶，唯一有效出路是换模型/充值。这里按错误链（含 cause
             // 与 suppressed）找 429 特征，命中就给一条带出路的文案。
             .onErrorMap(
-                ex -> isQuotaLike(reactor.core.Exceptions.unwrap(ex)),
-                ex -> new ServiceException(
-                    "模型额度或频率已到上限（服务商回了 429），约 "
-                        + retryAfterSeconds(reactor.core.Exceptions.unwrap(ex))
-                        + " 秒后可再试。也可以在输入框敲「/模型」换一个模型", 429))
+                ex -> {
+                    Throwable root = reactor.core.Exceptions.unwrap(ex);
+                    // 2026-12-31 Q4：当天免费额度用完（如 free-models-per-day）即使原文不带
+                    // 429/rate/quota 字样也必须进分流；未命中保持旧判定完全不变
+                    return DailyQuotaDetector.isDailyQuota(root) || isQuotaLike(root);
+                },
+                ex -> {
+                    Throwable root = reactor.core.Exceptions.unwrap(ex);
+                    if (DailyQuotaDetector.isDailyQuota(root)) {
+                        // 独立原因码 quota_daily：HTTP 语义码保持 429，不写「约 N 秒后可再试」
+                        // （等重试窗口不会恢复），服务商原文由 doOnError 侧落 issue.detail
+                        return new ServiceException(DailyQuotaDetector.MESSAGE, 429);
+                    }
+                    return new ServiceException(
+                        "模型额度或频率已到上限（服务商回了 429），约 "
+                            + retryAfterSeconds(root)
+                            + " 秒后可再试。也可以在输入框敲「/模型」换一个模型", 429);
+                })
             // 业务批7 Q13：agentscope 框架模型重试耗尽抛 RetryExhaustedException（英文
             // "Retries exhausted: 2/2" 原样直出界面）——此处统一映射人话；侧车链自身
             // 吞异常不受影响，正常失败原因（非重试耗尽）原样透传不遮蔽。

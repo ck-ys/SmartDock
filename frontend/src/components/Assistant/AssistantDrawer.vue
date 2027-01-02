@@ -229,6 +229,10 @@
             @plan-adjust="onPlanAdjust"
             @plan-cancel="onPlanCancel"
             @plan-collapse="collapsePlanCard"
+            :can-use-default-model="composerModelState.canUseDefault"
+            :current-is-default="composerModelState.currentIsDefault"
+            @open-model-picker="onOpenModelPickerFromCard"
+            @retry-with-default="onRetryWithDefault"
           />
 
           <!-- 业务批4 Q2 拍板二：任务上下文条（原头部 chip 下移）——紧贴输入框上方，
@@ -300,6 +304,7 @@
                 @open-help="help.show()"
             @new-session="startNewSession"
             @compacted="reloadCurrentConv"
+            @model-state="onComposerModelState"
           />
 
           <!-- 须知门（首次发问前；同意后原问题自动继续）。与会话页互斥：/ai/assistant 自带工作区门卡，
@@ -470,6 +475,23 @@ provide(FILE_PANEL_HOST, false);
 
 const mounted = ref(true);
 const composerRef = ref<InstanceType<typeof Composer>>();
+/** Q4/Q5：Composer 实时上报的模型状态——当前是否管理员默认 / 默认模型是否可用 */
+const composerModelState = ref({ currentIsDefault: false, canUseDefault: false });
+function onComposerModelState(s: { currentIsDefault: boolean; canUseDefault: boolean }) {
+  composerModelState.value = s;
+}
+/** Q4：提示卡「换一个模型」→ 只打开输入条模型选择器（不自动重发） */
+function onOpenModelPickerFromCard() {
+  composerRef.value?.openModelPicker?.();
+}
+/** Q4：提示卡「用默认模型再问一次」→ 切回管理员默认模型并按原问题重发一次（发送中不重复触发） */
+function onRetryWithDefault(q: string) {
+  if (!q || state.sending) {
+    return;
+  }
+  composerRef.value?.switchToDefault?.();
+  onSend(q, '');
+}
 /** DP-3：统计面板跳转通道（step-jump/jump-confirm → MsgFlow expose） */
 const msgFlowRef = ref<InstanceType<typeof MsgFlow>>();
 const help = useHelpModal();

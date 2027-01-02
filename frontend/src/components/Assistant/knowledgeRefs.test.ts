@@ -5,9 +5,12 @@ import {
   KNOWLEDGE_MAX_SOURCES,
   KNOWLEDGE_UNAVAILABLE_TEXT,
   knowledgeNoticeFor,
+  knowledgePreSearchFootnote,
+  knowledgePreSearchStatusText,
   knowledgeStatusFromRunError,
   knowledgeStepSummary,
   mergeKnowledgeReferences,
+  parseKnowledgePreSearchEvent,
   parseKnowledgeReferences,
   parseKnowledgeSearchResult,
   safeHttpUrl,
@@ -226,6 +229,101 @@ describe('mergeKnowledgeReferences：编号按 index、去重、上限 10', () =
 
   it('空输入返回空数组', () => {
     expect(mergeKnowledgeReferences([], [])).toEqual([]);
+  });
+});
+
+describe('parseKnowledgePreSearchEvent：CUSTOM knowledge_pre_search 事件解析', () => {
+  const prePayload = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    status: 'OK',
+    query: '员工年假有几天',
+    references: [REF_A, REF_B],
+    ...over
+  });
+
+  it('OK：解析状态 / query / 引用，非法字段与越界编号忽略', () => {
+    const res = parseKnowledgePreSearchEvent(
+      prePayload({
+        references: [
+          REF_A,
+          { index: 2, fileName: 'b.pdf', snippet: '<untrusted_kb_snippet>\n片段\n</untrusted_kb_snippet>', page: null },
+          { index: 11, fileName: '越界.pdf' },
+          { index: 0, fileName: '非法.pdf' },
+          null,
+          { index: 3, fileName: 'ok.pdf', snippet: 'x', page: '7', score: '0.5', sourceUrl: 'javascript:alert(1)' }
+        ]
+      })
+    );
+    expect(res?.status).toBe('OK');
+    expect(res?.query).toBe('员工年假有几天');
+    expect(res?.references.map((r) => r.index)).toEqual([1, 2, 3]);
+    expect(res?.references[0].page).toBe(12);
+    expect(res?.references[0].sourceUrl).toBe('https://kb.example.com/doc/1');
+    expect(res?.references[1].snippet).toBe('片段');
+    expect('page' in res!.references[1]).toBe(false);
+    expect(res?.references[2]).toEqual({ index: 3, fileName: 'ok.pdf', snippet: 'x', page: 7, score: 0.5 });
+  });
+
+  it('事件值是 JSON 字符串（含双层编码）也能解析；非字符串 query 忽略', () => {
+    const raw = JSON.stringify(prePayload());
+    expect(parseKnowledgePreSearchEvent(raw)?.status).toBe('OK');
+    expect(parseKnowledgePreSearchEvent(JSON.stringify(raw))?.references).toHaveLength(2);
+    expect(parseKnowledgePreSearchEvent(prePayload({ query: 123 }))?.query).toBe('');
+  });
+
+  it('EMPTY / DEGRADED / BLOCKED 不携带引用（即使 payload 带了 references）', () => {
+    for (const status of ['EMPTY', 'DEGRADED', 'BLOCKED']) {
+      const res = parseKnowledgePreSearchEvent(prePayload({ status, references: [REF_A] }));
+      expect(res?.status).toBe(status);
+      expect(res?.references).toEqual([]);
+    }
+  });
+
+  it('OK 但 references 缺失/非数组/全非法 → 按 EMPTY 处理，不伪造命中', () => {
+    for (const references of [undefined, 'oops', [{ index: 0, fileName: 'x.pdf' }], []]) {
+      const res = parseKnowledgePreSearchEvent({ status: 'OK', references });
+      expect(res?.status).toBe('EMPTY');
+      expect(res?.references).toEqual([]);
+    }
+  });
+
+  it('缺失 / 非对象 / 无状态 / 未知状态返回 null（调用方保持现状）', () => {
+    expect(parseKnowledgePreSearchEvent(null)).toBeNull();
+    expect(parseKnowledgePreSearchEvent(undefined)).toBeNull();
+    expect(parseKnowledgePreSearchEvent('')).toBeNull();
+    expect(parseKnowledgePreSearchEvent('not-json')).toBeNull();
+    expect(parseKnowledgePreSearchEvent(123)).toBeNull();
+    expect(parseKnowledgePreSearchEvent([])).toBeNull();
+    expect(parseKnowledgePreSearchEvent({ references: [REF_A] })).toBeNull();
+    expect(parseKnowledgePreSearchEvent({ status: 'WEIRD', references: [REF_A] })).toBeNull();
+  });
+
+  it('status 大小写 / 空白容错', () => {
+    expect(parseKnowledgePreSearchEvent({ status: ' ok ', references: [REF_A] })?.status).toBe('OK');
+    expect(parseKnowledgePreSearchEvent({ status: 'degraded' })?.status).toBe('DEGRADED');
+    expect(parseKnowledgePreSearchEvent({ status: 'block' })?.status).toBe('BLOCKED');
+  });
+});
+
+describe('knowledgePreSearchStatusText / knowledgePreSearchFootnote：系统先查文案', () => {
+  it('状态行：OK 命中 N 条 / EMPTY / DEGRADED / BLOCKED 交给阻断卡', () => {
+    expect(knowledgePreSearchStatusText('OK', 3)).toBe('已查知识库 · 命中 3 条');
+    expect(knowledgePreSearchStatusText('OK', 0)).toBe('未命中相关资料');
+    expect(knowledgePreSearchStatusText('EMPTY', 0)).toBe('未命中相关资料');
+    expect(knowledgePreSearchStatusText('DEGRADED', 0)).toBe('知识库暂不可用');
+    expect(knowledgePreSearchStatusText('BLOCKED', 0)).toBe('');
+    expect(knowledgePreSearchStatusText(null, 0)).toBe('');
+  });
+
+  it('回答尾注：有引用报条数；EMPTY/DEGRADED 且无引用有正文时说明来自通用知识', () => {
+    expect(knowledgePreSearchFootnote('OK', 2, true)).toBe('本回答引用了知识库 2 条资料');
+    expect(knowledgePreSearchFootnote('OK', 2, false)).toBe('本回答引用了知识库 2 条资料');
+    expect(knowledgePreSearchFootnote('EMPTY', 0, true)).toBe('知识库里没有找到相关资料，以下内容来自模型通用知识');
+    expect(knowledgePreSearchFootnote('DEGRADED', 0, true)).toBe('知识库里没有找到相关资料，以下内容来自模型通用知识');
+    expect(knowledgePreSearchFootnote('EMPTY', 0, false)).toBe('');
+    expect(knowledgePreSearchFootnote('DEGRADED', 0, false)).toBe('');
+    expect(knowledgePreSearchFootnote('BLOCKED', 0, true)).toBe('');
+    expect(knowledgePreSearchFootnote('OK', 0, true)).toBe('');
+    expect(knowledgePreSearchFootnote(null, 0, true)).toBe('');
   });
 });
 

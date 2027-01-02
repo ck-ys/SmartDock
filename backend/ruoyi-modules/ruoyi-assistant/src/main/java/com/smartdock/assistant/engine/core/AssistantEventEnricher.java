@@ -80,10 +80,17 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     private final PlatformAdminResolver rejectPlatformAdmin;
     /** 专家团计划信号仓（第三期）：setter 注入，兼容既有直构单测 */
     private AssistantTeamPlanSignal teamPlanSignal;
+    /** 审慎专家系统先查信号仓（Q1）：setter 注入，兼容既有直构单测 */
+    private AssistantKnowledgePreSearchSignal knowledgePreSearchSignal;
 
     @Autowired(required = false)
     public void setTeamPlanSignal(AssistantTeamPlanSignal teamPlanSignal) {
         this.teamPlanSignal = teamPlanSignal;
+    }
+
+    @Autowired(required = false)
+    public void setKnowledgePreSearchSignal(AssistantKnowledgePreSearchSignal knowledgePreSearchSignal) {
+        this.knowledgePreSearchSignal = knowledgePreSearchSignal;
     }
 
     @Autowired
@@ -132,6 +139,29 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             null, null);
     }
 
+    private AssistantKnowledgePreSearchSignal.Payload takeKnowledgePreSearch(
+        io.agentscope.core.agui.adapter.strategy.AguiStreamContext context) {
+        if (knowledgePreSearchSignal == null || context == null || context.getThreadId() == null
+            || actionService == null || context.getRunId() == null) {
+            return null;
+        }
+        // 信号键含租户+用户+线程：先按 thread 判有无待转发（通常为空，避免每批事件查库），
+        // 有才按 runId 反查归属取用——流线程无登录态，不能靠 threadId 裸取（跨租户同 thread 会串号）
+        if (!knowledgePreSearchSignal.hasPendingThread(context.getThreadId())) {
+            return null;
+        }
+        try {
+            AssistantRun run = actionService.findRun(context.getRunId());
+            if (run == null) {
+                return null;
+            }
+            return knowledgePreSearchSignal.take(run.getTenantId(), run.getUserId(), context.getThreadId());
+        } catch (Exception e) {
+            log.warn("[KnowledgePreSearch] 信号取用失败（不连坐事件流）：{}", e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     @Override
     public List<AguiEvent> enrich(AgentEvent rawEvent, List<AguiEvent> events,
                                   io.agentscope.core.agui.adapter.strategy.AguiStreamContext context) {
@@ -177,6 +207,9 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             }
         }
         if (events == null || events.isEmpty()) {
+            // 空事件批不消费先查信号（与 plan/todo/model_degrade 同口径）：实际链路里
+            // ModelCallStartEvent 等内部事件先于正文到达且转换后为空列表，若在此取走信号，
+            // 仅返回的 custom 帧不会进入前端事件流；留到下一批非空事件插在最前发出。
             return events;
         }
         // 批G G2：会话记录（先记录后过滤——过滤只影响出网，不影响落库完整性）；
@@ -185,6 +218,13 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             recorder.onEvents(context, events);
         }
         List<AguiEvent> out = events;
+        // 审慎专家系统先查（Q1）：首轮推理前先查结果作为本批第一帧转发，前端来源卡消费
+        AssistantKnowledgePreSearchSignal.Payload preSearch = takeKnowledgePreSearch(context);
+        if (preSearch != null) {
+            out = new ArrayList<>(out);
+            out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
+                "knowledge_pre_search", preSearch.toValue()));
+        }
         // 二站③ AU-51：submit_plan 落的计划信号在同线程下一批事件前转发——前端在
         // 回合进行中就亮出计划卡（TurnBlock.plan → PlanCard 三按钮），批首插入=先于
         // 本批业务事件到达前端；可空守卫供纯过滤单测直构（生产 Spring 注入恒非空）

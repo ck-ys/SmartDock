@@ -3,10 +3,12 @@ package com.smartdock.assistant.service;
 import com.smartdock.assistant.domain.gateway.kb.KbDocumentStatus;
 import com.smartdock.assistant.domain.gateway.kb.KbErrorType;
 import com.smartdock.assistant.domain.gateway.kb.KbProviderException;
+import com.smartdock.assistant.domain.gateway.kb.KbSsrfException;
 import com.smartdock.assistant.domain.gateway.kb.KbUploadFile;
 import com.smartdock.assistant.domain.gateway.kb.KnowledgeProvider;
 import com.smartdock.assistant.domain.model.KbConnection;
 import com.smartdock.assistant.domain.model.KbDocument;
+import com.smartdock.assistant.domain.vo.KbDocumentListVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.mapper.KbDocumentMapper;
 import org.dromara.common.core.exception.ServiceException;
@@ -36,6 +38,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -75,6 +78,7 @@ class AssistantKbDocumentServiceTest {
         when(connectionService.requireEnabledConnection(TENANT)).thenReturn(connection);
         when(connectionService.findConnectionByTenant(TENANT)).thenReturn(connection);
         when(connectionService.findConnection(TENANT, 100L)).thenReturn(connection);
+        when(connectionService.allowedKbIds(connection)).thenReturn(List.of("kb-1", "kb-2"));
         when(connectionService.decryptCredential(connection)).thenReturn(KEY);
         when(registry.requireAvailable("WEKNORA")).thenReturn(provider);
         when(documentMapper.insertDocument(any())).thenReturn(1);
@@ -381,17 +385,23 @@ class AssistantKbDocumentServiceTest {
             new KbDocumentStatus("doc-1", "a.pdf", KbDocumentStatus.READY, null),
             new KbDocumentStatus("doc-2", "a.pdf", KbDocumentStatus.FAILED, "坏了")));
 
-        List<KbDocumentVo> out = service.list(TENANT, 7L, "kb-1");
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
 
-        assertThat(out).extracting(KbDocumentVo::uploadStatus)
+        assertThat(out.externalUnavailable()).isFalse();
+        assertThat(out.externalMessage()).isNull();
+        assertThat(out.items()).extracting(KbDocumentVo::uploadStatus)
             .containsExactly(KbDocumentStatus.READY, KbDocumentStatus.FAILED);
-        assertThat(out.get(1).errorMessage()).isEqualTo("坏了");
+        assertThat(out.items()).allSatisfy(item -> {
+            assertThat(item.origin()).isEqualTo("LOCAL");
+            assertThat(item.readOnly()).isFalse();
+        });
+        assertThat(out.items().get(1).errorMessage()).isEqualTo("坏了");
         verify(documentMapper).updateStatus(TENANT, 1L, KbDocumentStatus.READY, null, 7L);
         verify(documentMapper).updateStatus(TENANT, 2L, KbDocumentStatus.FAILED, "坏了", 7L);
 
-        // 同一连接 5 秒节流内再查不重复打外库
+        // 每次列表都拉一次外库，保证外部文档与左栏计数同源（不再节流跳过）
         service.list(TENANT, 7L, "kb-1");
-        verify(provider, times(1)).listDocuments(connection, KEY, "kb-1", 1, 100);
+        verify(provider, times(2)).listDocuments(connection, KEY, "kb-1", 1, 100);
     }
 
     @Test
@@ -406,10 +416,14 @@ class AssistantKbDocumentServiceTest {
         when(provider.listDocuments(connection, KEY, "kb-1", 2, 100))
             .thenReturn(List.of(new KbDocumentStatus("doc-1", "a.pdf", KbDocumentStatus.READY, null)));
 
-        List<KbDocumentVo> out = service.list(TENANT, 7L, "kb-1");
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
 
-        assertThat(out.get(0).uploadStatus()).isEqualTo(KbDocumentStatus.READY);
+        assertThat(out.items()).hasSize(101);
+        assertThat(out.items().get(0).uploadStatus()).isEqualTo(KbDocumentStatus.READY);
+        assertThat(out.items().get(0).origin()).isEqualTo("LOCAL");
+        assertThat(out.items().stream().filter(v -> "EXTERNAL".equals(v.origin())).count()).isEqualTo(100);
         verify(provider).listDocuments(connection, KEY, "kb-1", 2, 100);
+        verify(provider, never()).listDocuments(connection, KEY, "kb-1", 3, 100);
         verify(documentMapper).updateStatus(TENANT, 1L, KbDocumentStatus.READY, null, 7L);
     }
 
@@ -420,18 +434,277 @@ class AssistantKbDocumentServiceTest {
         when(provider.listDocuments(any(), anyString(), anyString(), anyInt(), anyInt()))
             .thenThrow(new KbProviderException(KbErrorType.TIMEOUT, 0, "timeout"));
 
-        List<KbDocumentVo> out = service.list(TENANT, 7L, "kb-1");
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
 
-        assertThat(out).hasSize(1);
-        assertThat(out.get(0).uploadStatus()).isEqualTo(KbDocumentStatus.PARSING);
+        assertThat(out.externalUnavailable()).isTrue();
+        assertThat(out.externalMessage()).isNotBlank();
+        assertThat(out.items()).hasSize(1);
+        assertThat(out.items().get(0).uploadStatus()).isEqualTo(KbDocumentStatus.PARSING);
+        assertThat(out.items().get(0).origin()).isEqualTo("LOCAL");
         verify(documentMapper, never()).updateStatus(anyString(), anyLong(), anyString(), any(), anyLong());
     }
 
     @Test
     void listWithoutConnectionReturnsEmptyLedger() {
         when(connectionService.findConnectionByTenant(TENANT)).thenReturn(null);
-        assertThat(service.list(TENANT, 7L, null)).isEmpty();
+        KbDocumentListVo out = service.list(TENANT, 7L, null);
+        assertThat(out.items()).isEmpty();
+        assertThat(out.externalUnavailable()).isFalse();
+        assertThat(out.externalMessage()).isNull();
         verify(provider, never()).listDocuments(any(), anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    void listMergesExternalDocumentsIntoLocalRowsAndAppendsReadOnlyExternalRows() {
+        KbDocument local = doc(1L, KbDocumentStatus.PARSING, "ext-1");
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1"))
+            .thenReturn(List.of(local));
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "本地.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-2", null, "processing", null),
+            new KbDocumentStatus("ext-3", "外部.pdf", "completed", null),
+            new KbDocumentStatus("ext-4", "坏文件.pdf", "failed", "解析失败"),
+            new KbDocumentStatus(" ", "忽略.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus(null, "忽略.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
+
+        assertThat(out.externalUnavailable()).isFalse();
+        assertThat(out.externalMessage()).isNull();
+        assertThat(out.items()).hasSize(4);
+
+        KbDocumentVo localVo = out.items().get(0);
+        assertThat(localVo.id()).isEqualTo(1L);
+        assertThat(localVo.fileName()).isEqualTo("a.pdf");
+        assertThat(localVo.origin()).isEqualTo("LOCAL");
+        assertThat(localVo.readOnly()).isFalse();
+        assertThat(localVo.uploadStatus()).isEqualTo(KbDocumentStatus.READY);
+
+        KbDocumentVo ext2 = out.items().get(1);
+        assertThat(ext2.id()).isNull();
+        assertThat(ext2.connectionId()).isEqualTo(100L);
+        assertThat(ext2.kbId()).isEqualTo("kb-1");
+        assertThat(ext2.externalDocId()).isEqualTo("ext-2");
+        assertThat(ext2.fileName()).isEqualTo("未命名文档");
+        assertThat(ext2.mimeType()).isNull();
+        assertThat(ext2.sizeBytes()).isNull();
+        assertThat(ext2.uploadStatus()).isEqualTo(KbDocumentStatus.PARSING);
+        assertThat(ext2.errorMessage()).isNull();
+        assertThat(ext2.createTime()).isNull();
+        assertThat(ext2.updateTime()).isNull();
+        assertThat(ext2.origin()).isEqualTo("EXTERNAL");
+        assertThat(ext2.readOnly()).isTrue();
+
+        KbDocumentVo ext3 = out.items().get(2);
+        assertThat(ext3.externalDocId()).isEqualTo("ext-3");
+        assertThat(ext3.fileName()).isEqualTo("外部.pdf");
+        assertThat(ext3.uploadStatus()).isEqualTo(KbDocumentStatus.READY);
+        assertThat(ext3.origin()).isEqualTo("EXTERNAL");
+        assertThat(ext3.readOnly()).isTrue();
+
+        KbDocumentVo ext4 = out.items().get(3);
+        assertThat(ext4.externalDocId()).isEqualTo("ext-4");
+        assertThat(ext4.uploadStatus()).isEqualTo(KbDocumentStatus.FAILED);
+        assertThat(ext4.errorMessage()).isEqualTo("解析失败");
+        assertThat(ext4.origin()).isEqualTo("EXTERNAL");
+        assertThat(ext4.readOnly()).isTrue();
+
+        verify(documentMapper).updateStatus(TENANT, 1L, KbDocumentStatus.READY, null, 7L);
+    }
+
+    @Test
+    void listReturnsExternalOnlyRowsWhenLocalLedgerIsEmpty() {
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of());
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "外部一.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-2", "外部二.pdf", KbDocumentStatus.PARSING, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
+
+        assertThat(out.externalUnavailable()).isFalse();
+        assertThat(out.items()).hasSize(2);
+        assertThat(out.items()).allSatisfy(item -> {
+            assertThat(item.id()).isNull();
+            assertThat(item.origin()).isEqualTo("EXTERNAL");
+            assertThat(item.readOnly()).isTrue();
+        });
+        verify(provider).listDocuments(connection, KEY, "kb-1", 1, 100);
+    }
+
+    @Test
+    void listDegradesToLocalRowsWhenProviderThrowsAnyRuntimeFailure() {
+        KbDocument local = doc(1L, KbDocumentStatus.PARSING, "ext-1");
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of(local));
+
+        when(provider.listDocuments(any(), anyString(), anyString(), anyInt(), anyInt()))
+            .thenThrow(new KbProviderException(KbErrorType.SERVER_ERROR, 500, "boom"));
+        assertDegraded(service.list(TENANT, 7L, "kb-1"), 1);
+
+        reset(provider);
+        when(provider.listDocuments(any(), anyString(), anyString(), anyInt(), anyInt()))
+            .thenThrow(new KbSsrfException(KbSsrfException.Code.SSRF_BLOCKED, "blocked"));
+        assertDegraded(service.list(TENANT, 7L, "kb-1"), 1);
+
+        reset(provider);
+        when(provider.listDocuments(any(), anyString(), anyString(), anyInt(), anyInt()))
+            .thenThrow(new IllegalStateException("boom"));
+        assertDegraded(service.list(TENANT, 7L, "kb-1"), 1);
+
+        verify(documentMapper, never()).updateStatus(anyString(), anyLong(), anyString(), any(), anyLong());
+    }
+
+    @Test
+    void listDegradesWhenRegistryOrCredentialUnavailable() {
+        KbDocument local = doc(1L, KbDocumentStatus.PARSING, "ext-1");
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of(local));
+
+        when(registry.requireAvailable("WEKNORA"))
+            .thenThrow(new ServiceException("该知识库类型暂未支持：WeKnora", 400));
+        assertDegraded(service.list(TENANT, 7L, "kb-1"), 1);
+
+        reset(registry);
+        when(registry.requireAvailable("WEKNORA")).thenReturn(provider);
+        when(connectionService.decryptCredential(connection))
+            .thenThrow(new ServiceException("知识库凭据密钥未配置", 500));
+        assertDegraded(service.list(TENANT, 7L, "kb-1"), 1);
+        verify(provider, never()).listDocuments(any(), anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    void listDegradesToEmptyItemsWhenNoLocalRowsAndExternalFails() {
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of());
+        when(provider.listDocuments(any(), anyString(), anyString(), anyInt(), anyInt()))
+            .thenThrow(new KbProviderException(KbErrorType.UNAUTHORIZED, 401, "unauthorized"));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
+
+        assertThat(out.items()).isEmpty();
+        assertThat(out.externalUnavailable()).isTrue();
+        assertThat(out.externalMessage()).isNotBlank();
+    }
+
+    @Test
+    void listStopsAtPaginationSafetyCapWhenProviderAlwaysReturnsFullPage() {
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of());
+        when(provider.listDocuments(eq(connection), eq(KEY), eq("kb-1"), anyInt(), eq(100)))
+            .thenAnswer(inv -> {
+                int page = inv.getArgument(3);
+                List<KbDocumentStatus> batch = new ArrayList<>(100);
+                for (int i = 0; i < 100; i++) {
+                    batch.add(new KbDocumentStatus("ext-" + page + "-" + i, "f" + i + ".pdf",
+                        KbDocumentStatus.READY, null));
+                }
+                return batch;
+            });
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
+
+        assertThat(out.items()).hasSize(1000);
+        assertThat(out.externalUnavailable()).isFalse();
+        verify(provider, times(10)).listDocuments(eq(connection), eq(KEY), eq("kb-1"), anyInt(), eq(100));
+        verify(provider).listDocuments(connection, KEY, "kb-1", 10, 100);
+        verify(provider, never()).listDocuments(connection, KEY, "kb-1", 11, 100);
+    }
+
+    @Test
+    void listFiltersLocalLedgerAndExternalPullByKbId() {
+        KbDocument local = doc(1L, KbDocumentStatus.READY, "ext-1");
+        local.setKbId("kb-2");
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-2")).thenReturn(List.of(local));
+        when(provider.listDocuments(connection, KEY, "kb-2", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "b.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-kb2", "c.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "  kb-2  ");
+
+        assertThat(out.items()).hasSize(2);
+        assertThat(out.items()).allSatisfy(item -> assertThat(item.kbId()).isEqualTo("kb-2"));
+        verify(documentMapper).selectByTenantConnectionKb(TENANT, 100L, "kb-2");
+        verify(documentMapper, never()).selectByTenantConnection(anyString(), anyLong());
+        verify(provider).listDocuments(connection, KEY, "kb-2", 1, 100);
+        verify(provider, never()).listDocuments(any(), anyString(), eq("kb-1"), anyInt(), anyInt());
+    }
+
+    @Test
+    void listRejectsKbIdOutsideAllowedScopeWithoutExternalCall() {
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-other");
+
+        assertThat(out.items()).isEmpty();
+        assertThat(out.externalUnavailable()).isFalse();
+        verify(documentMapper, never()).selectByTenantConnectionKb(anyString(), anyLong(), eq("kb-other"));
+        verify(provider, never()).listDocuments(any(), anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    void listWithoutKbIdDropsLocalRowsFromKbsNotAllowed() {
+        KbDocument allowed = doc(1L, KbDocumentStatus.READY, "ext-1");
+        KbDocument notAllowed = doc(2L, KbDocumentStatus.READY, "ext-old");
+        notAllowed.setKbId("kb-old");
+        when(documentMapper.selectByTenantConnection(TENANT, 100L)).thenReturn(List.of(allowed, notAllowed));
+        when(connectionService.allowedKbIds(connection)).thenReturn(List.of("kb-1"));
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "a.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, null);
+
+        assertThat(out.items()).hasSize(1);
+        assertThat(out.items().get(0).kbId()).isEqualTo("kb-1");
+        verify(provider, never()).listDocuments(any(), anyString(), eq("kb-old"), anyInt(), anyInt());
+    }
+
+    @Test
+    void listWithoutKbIdPullsEachAllowedKbAndMerges() {
+        KbDocument local = doc(1L, KbDocumentStatus.READY, "ext-kb1");
+        when(documentMapper.selectByTenantConnection(TENANT, 100L)).thenReturn(List.of(local));
+        when(connectionService.allowedKbIds(connection)).thenReturn(List.of("kb-1", "kb-2"));
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-kb1", "a.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-kb1-only", "x.pdf", KbDocumentStatus.READY, null)));
+        when(provider.listDocuments(connection, KEY, "kb-2", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-kb2", "b.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, null);
+
+        assertThat(out.externalUnavailable()).isFalse();
+        assertThat(out.items()).hasSize(3);
+        assertThat(out.items()).extracting(KbDocumentVo::origin)
+            .containsExactly("LOCAL", "EXTERNAL", "EXTERNAL");
+        assertThat(out.items()).extracting(KbDocumentVo::kbId)
+            .containsExactly("kb-1", "kb-1", "kb-2");
+        verify(provider).listDocuments(connection, KEY, "kb-1", 1, 100);
+        verify(provider).listDocuments(connection, KEY, "kb-2", 1, 100);
+    }
+
+    @Test
+    void listCountsLocalAndExternalRowsFromSingleSource() {
+        KbDocument d1 = doc(1L, KbDocumentStatus.READY, "ext-1");
+        KbDocument d2 = doc(2L, KbDocumentStatus.READY, null);
+        when(documentMapper.selectByTenantConnectionKb(TENANT, 100L, "kb-1")).thenReturn(List.of(d1, d2));
+        when(provider.listDocuments(connection, KEY, "kb-1", 1, 100)).thenReturn(List.of(
+            new KbDocumentStatus("ext-1", "a.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-1", "a.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-2", "b.pdf", KbDocumentStatus.READY, null),
+            new KbDocumentStatus("ext-3", "c.pdf", KbDocumentStatus.READY, null)));
+
+        KbDocumentListVo out = service.list(TENANT, 7L, "kb-1");
+
+        long localCount = out.items().stream().filter(v -> "LOCAL".equals(v.origin())).count();
+        long externalCount = out.items().stream().filter(v -> "EXTERNAL".equals(v.origin())).count();
+        assertThat(localCount).isEqualTo(2);
+        assertThat(externalCount).isEqualTo(2);
+        assertThat(out.items()).hasSize(4);
+        assertThat(out.items().stream().filter(v -> "EXTERNAL".equals(v.origin()))
+            .map(KbDocumentVo::externalDocId)).containsExactly("ext-2", "ext-3");
+    }
+
+    private static void assertDegraded(KbDocumentListVo out, int expectedLocalRows) {
+        assertThat(out.externalUnavailable()).isTrue();
+        assertThat(out.externalMessage()).contains("暂不可用");
+        assertThat(out.items()).hasSize(expectedLocalRows);
+        assertThat(out.items()).allSatisfy(item -> {
+            assertThat(item.origin()).isEqualTo("LOCAL");
+            assertThat(item.readOnly()).isFalse();
+        });
     }
 
     @Test

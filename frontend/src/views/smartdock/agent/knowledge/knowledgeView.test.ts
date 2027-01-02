@@ -12,8 +12,12 @@ import {
   connectionFingerprint,
   connectionFormError,
   connectionStatusFromConn,
+  docOrigin,
+  documentOriginCounts,
+  documentOriginSubtitle,
   documentStatusText,
   documentStatusTone,
+  externalUnavailableNotice,
   failedDocReason,
   formatAcceptanceDate,
   formatCallLogDuration,
@@ -29,11 +33,14 @@ import {
   isTestAffectingDirty,
   kbNamesFromList,
   KB_CITATION_HIT_RATE_HINT,
+  KB_EXTERNAL_DOC_HINT,
+  KB_EXTERNAL_UNAVAILABLE_TEXT,
   KB_MAX_FILE_BYTES,
   KB_PROVIDER_FALLBACK,
   memberKbSummary,
   mergeKbProviders,
   mergeUploadedDocument,
+  normalizeDocumentListResult,
   providerSwitchHint,
   resolveConnectionUiStatus,
   resolveCurrentKbId,
@@ -92,6 +99,8 @@ function doc(over: Partial<KbDocumentVo> = {}): KbDocumentVo {
     errorMessage: null,
     createTime: null,
     updateTime: null,
+    origin: 'LOCAL',
+    readOnly: false,
     ...over
   };
 }
@@ -529,6 +538,109 @@ describe('多库、当前库与上传目标', () => {
   });
 });
 
+describe('Q3 同源文档列表：origin 判定 / 计数 / 副标题 / 降级提示 / 旧响应兼容', () => {
+  it('docOrigin：EXTERNAL 大小写/空白归一，其余（含缺失、LOCAL、乱值）一律 LOCAL', () => {
+    expect(docOrigin('EXTERNAL')).toBe('EXTERNAL');
+    expect(docOrigin(' external ')).toBe('EXTERNAL');
+    expect(docOrigin('LOCAL')).toBe('LOCAL');
+    expect(docOrigin('externalx')).toBe('LOCAL');
+    expect(docOrigin('')).toBe('LOCAL');
+    expect(docOrigin(null)).toBe('LOCAL');
+    expect(docOrigin(undefined)).toBe('LOCAL');
+    expect(docOrigin(123)).toBe('LOCAL');
+  });
+
+  it('documentOriginCounts / documentOriginSubtitle：按 origin 计数，0 份也显示', () => {
+    const mixed = [
+      doc({ id: 1, origin: 'LOCAL' }),
+      doc({ id: 2, origin: 'LOCAL' }),
+      doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-1' }),
+      doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-2' }),
+      doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-3' })
+    ];
+    expect(documentOriginCounts(mixed)).toEqual({ local: 2, external: 3 });
+    expect(documentOriginSubtitle(mixed)).toBe('其中 2 份经本系统上传，3 份为外部上传（只读）');
+    expect(documentOriginCounts([])).toEqual({ local: 0, external: 0 });
+    expect(documentOriginSubtitle([])).toBe('其中 0 份经本系统上传，0 份为外部上传（只读）');
+    expect(documentOriginSubtitle([doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-9' })])).toBe(
+      '其中 0 份经本系统上传，1 份为外部上传（只读）'
+    );
+    expect(documentOriginSubtitle([doc({ origin: 'LOCAL' })])).toBe('其中 1 份经本系统上传，0 份为外部上传（只读）');
+    expect(documentOriginCounts(null)).toEqual({ local: 0, external: 0 });
+    expect(documentOriginSubtitle(null)).toBe('其中 0 份经本系统上传，0 份为外部上传（只读）');
+  });
+
+  it('externalUnavailableNotice：不可用才出文案；优先 externalMessage，空则缺省文案', () => {
+    expect(externalUnavailableNotice(false, 'x')).toBe('');
+    expect(externalUnavailableNotice(undefined, 'x')).toBe('');
+    expect(externalUnavailableNotice(null, 'x')).toBe('');
+    expect(externalUnavailableNotice(true, '外部服务超时')).toBe('外部服务超时');
+    expect(externalUnavailableNotice(true, '  外部服务超时  ')).toBe('外部服务超时');
+    expect(externalUnavailableNotice(true, null)).toBe('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(externalUnavailableNotice(true, '')).toBe('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(externalUnavailableNotice(true, '   ')).toBe('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(externalUnavailableNotice(true, undefined)).toBe('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(KB_EXTERNAL_UNAVAILABLE_TEXT).toBe('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(KB_EXTERNAL_DOC_HINT).toBe('非本系统上传，请到知识库服务里管理');
+  });
+
+  it('normalizeDocumentListResult：新响应原样；旧数组按全 LOCAL 且 externalUnavailable=false；null 安全缺省', () => {
+    const local = doc({ id: 1, origin: 'LOCAL', readOnly: false });
+    const external = doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-1' });
+    const list = { items: [local, external], externalUnavailable: true, externalMessage: ' 服务不可用 ' };
+    expect(normalizeDocumentListResult(list)).toEqual({
+      items: [local, external],
+      externalUnavailable: true,
+      externalMessage: '服务不可用'
+    });
+    expect(normalizeDocumentListResult([local, external])).toEqual({
+      items: [local, external],
+      externalUnavailable: false,
+      externalMessage: null
+    });
+    expect(normalizeDocumentListResult({ items: [local], externalUnavailable: false, externalMessage: null })).toEqual({
+      items: [local],
+      externalUnavailable: false,
+      externalMessage: null
+    });
+    expect(normalizeDocumentListResult(null)).toEqual({ items: [], externalUnavailable: false, externalMessage: null });
+    expect(normalizeDocumentListResult(undefined)).toEqual({
+      items: [],
+      externalUnavailable: false,
+      externalMessage: null
+    });
+  });
+
+  it('failedDocReason：外部只读失败文档只写解析失败（只读管理提示仅放操作列 title）', () => {
+    const ext = failedDocReason({ errorMessage: '格式不支持', externalDocId: 'ext-9', origin: 'EXTERNAL' });
+    expect(ext).toBe('解析失败：格式不支持。');
+    expect(ext).not.toContain('非本系统上传');
+    expect(ext).not.toContain('点「重试」');
+    expect(ext).not.toContain('删除后重新上传');
+    const localExt = failedDocReason({ errorMessage: '文件损坏', externalDocId: 'doc-9', origin: 'LOCAL' });
+    expect(localExt).toContain('点「重试」重新解析');
+  });
+
+  it('mergeUploadedDocument：外部行 id 为 null 不被本地重试/上传结果误替换', () => {
+    const external = doc({ id: null, origin: 'EXTERNAL', readOnly: true, externalDocId: 'ext-1', fileName: '外部.pdf' });
+    const local = doc({ id: 1, origin: 'LOCAL', readOnly: false });
+    const list = [external, local];
+    const retried = mergeUploadedDocument(list, doc({ id: 1, uploadStatus: 'PARSING', errorMessage: null }));
+    expect(retried).toHaveLength(2);
+    expect(retried[0]).toEqual(external);
+    expect(retried.find((d) => d.id === 1)?.uploadStatus).toBe('PARSING');
+    const uploaded = mergeUploadedDocument(list, doc({ id: 10, uploadStatus: 'PARSING' }));
+    expect(uploaded).toHaveLength(3);
+    expect(uploaded[0].id).toBe(10);
+    expect(uploaded.filter((d) => d.origin === 'EXTERNAL')).toHaveLength(1);
+
+    const noIdUpload = mergeUploadedDocument(list, doc({ id: null, fileName: '新上传无编号.pdf', uploadStatus: 'PARSING' }));
+    expect(noIdUpload).toHaveLength(3);
+    expect(noIdUpload.filter((d) => d.origin === 'EXTERNAL')).toHaveLength(1);
+    expect(noIdUpload[0].fileName).toBe('新上传无编号.pdf');
+  });
+});
+
 function summary(over: Partial<KbCallLogSummaryVo> = {}): KbCallLogSummaryVo {
   return {
     totalCalls: 12,
@@ -554,6 +666,7 @@ function callLog(over: Partial<KbCallLogVo> = {}): KbCallLogVo {
     durationMs: 120,
     status: 'OK',
     errorType: null,
+    triggerType: 'TOOL',
     createTime: '2026-12-23 14:20:00',
     ...over
   };

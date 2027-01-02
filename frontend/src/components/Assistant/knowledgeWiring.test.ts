@@ -29,6 +29,35 @@ describe('知识库对话引用接线守卫', () => {
     expect(src).toContain('knowledgeStatus?: KnowledgeSearchStatus | null');
   });
 
+  it('Q1 系统先查：useAssistant 监听 knowledge_pre_search，TurnBlock 按预查标记展示专用状态行 / 尾注', () => {
+    const ua = read('useAssistant.ts');
+    expect(ua).toContain("name === 'knowledge_pre_search'");
+    expect(ua).toContain('parseKnowledgePreSearchEvent');
+    expect(ua).toContain('turn.knowledgePreSearch = true');
+    expect(ua).toContain('knowledgePreSearch?: boolean');
+    expect(ua).toContain('knowledgePreSearch: false');
+
+    const refs = read('knowledgeRefs.ts');
+    expect(refs).toContain('export function parseKnowledgePreSearchEvent');
+    expect(refs).toContain('export function knowledgePreSearchStatusText');
+    expect(refs).toContain('export function knowledgePreSearchFootnote');
+    expect(refs).toContain('已查知识库 · 命中');
+    expect(refs).toContain('未命中相关资料');
+    expect(refs).toContain('本回答引用了知识库');
+    expect(refs).toContain('以下内容来自模型通用知识');
+
+    const tb = read('TurnBlock.vue');
+    expect(tb).toContain('knowledgePreSearchStatusText');
+    expect(tb).toContain('knowledgePreSearchFootnote');
+    expect(tb).toContain('turn.knowledgePreSearch');
+    expect(tb).toContain('class="kb-presearch"');
+    expect(tb).toContain('class="kb-footnote"');
+    // 既有模型自查链路的文案与阻断卡仍保留（不被预查专用文案顶掉）
+    expect(tb).toContain('KNOWLEDGE_UNAVAILABLE_TEXT');
+    expect(tb).toContain('KNOWLEDGE_BLOCKED_TEXT');
+    expect(tb).toContain('KNOWLEDGE_EMPTY_TEXT');
+  });
+
   it('md.linkRefs：支持已知编号集合，只包集合内编号（未知编号保留文本）', () => {
     const src = read('md.ts');
     expect(src).toContain('max: number | Iterable<number>');

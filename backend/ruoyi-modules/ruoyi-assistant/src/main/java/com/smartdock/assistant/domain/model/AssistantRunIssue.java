@@ -45,7 +45,7 @@ public class AssistantRunIssue implements Serializable {
     /** 该轮用户提问的消息行 id（历史回放挂靠锚点） */
     private Long messageId;
 
-    /** empty/rate/quota/timeout/auth/other */
+    /** empty/rate/quota/quota_daily/timeout/auth/other */
     private String code;
 
     /** 服务商原文（脱敏 + 200 字截断；empty 类为空） */

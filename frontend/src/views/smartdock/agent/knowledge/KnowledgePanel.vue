@@ -105,7 +105,18 @@
             <div class="kp-doc-title">
               <h2>文档 · {{ currentKbName || '知识库' }}</h2>
               <span class="kp-card-sub">只读查看</span>
+              <span v-if="currentKb && !docsLoading && !docsError" class="kp-card-sub kp-doc-origin-sub">
+                {{ docOriginSubtitle }}
+              </span>
             </div>
+          </div>
+          <div
+            v-if="docExternalNotice"
+            class="kp-statusbar kp-statusbar--warning kp-doc-external-notice"
+            role="status"
+          >
+            <IconSpan name="warn" :size="15" />
+            <span class="kp-status-text">{{ docExternalNotice }}</span>
           </div>
           <p v-if="docsLoading" class="kp-doc-state">正在读取文档列表…</p>
           <div v-else-if="docsError" class="kp-doc-error" role="alert">
@@ -124,11 +135,18 @@
             <tbody>
               <template v-for="row in docRows" :key="row.key">
                 <tr class="kp-doc-row">
-                  <td class="kp-doc-name" :title="row.fileName">{{ row.fileName }}</td>
+                  <td class="kp-doc-name" :title="row.fileName">
+                    <div class="kp-doc-name-wrap">
+                      <span class="kp-doc-name-text">{{ row.fileName }}</span>
+                      <span v-if="row.origin === 'EXTERNAL'" class="kp-doc-origin">外部上传</span>
+                    </div>
+                  </td>
                   <td>
                     <span class="kp-doc-badge" :class="`kp-doc-badge--${row.tone}`">{{ row.statusText }}</span>
                   </td>
-                  <td class="kp-doc-ops"><span>—</span></td>
+                  <td class="kp-doc-ops">
+                    <span :title="row.opsTitle ?? undefined">—</span>
+                  </td>
                 </tr>
                 <tr v-if="row.status === 'FAILED'" class="kp-doc-reason-row">
                   <td colspan="3" class="kp-doc-reason">{{ failedDocReason(row) }}</td>
@@ -223,6 +241,9 @@
                 <span class="kp-card-sub">
                   {{ currentKb ? `当前库 ${docsCountLabel} · 上传会进入这个库` : '请先在左侧选择一个知识库' }}
                 </span>
+                <span v-if="currentKb && !docsLoading && !docsError" class="kp-card-sub kp-doc-origin-sub">
+                  {{ docOriginSubtitle }}
+                </span>
               </div>
               <button
                 type="button"
@@ -241,6 +262,15 @@
                 hidden
                 @change="onFilePicked"
               />
+            </div>
+
+            <div
+              v-if="docExternalNotice"
+              class="kp-statusbar kp-statusbar--warning kp-doc-external-notice"
+              role="status"
+            >
+              <IconSpan name="warn" :size="15" />
+              <span class="kp-status-text">{{ docExternalNotice }}</span>
             </div>
 
             <div
@@ -276,12 +306,17 @@
               <tbody>
                 <template v-for="row in docRows" :key="row.key">
                   <tr class="kp-doc-row">
-                    <td class="kp-doc-name" :title="row.fileName">{{ row.fileName }}</td>
+                    <td class="kp-doc-name" :title="row.fileName">
+                      <div class="kp-doc-name-wrap">
+                        <span class="kp-doc-name-text">{{ row.fileName }}</span>
+                        <span v-if="row.origin === 'EXTERNAL'" class="kp-doc-origin">外部上传</span>
+                      </div>
+                    </td>
                     <td>
                       <span class="kp-doc-badge" :class="`kp-doc-badge--${row.tone}`">{{ row.statusText }}</span>
                     </td>
                     <td class="kp-doc-ops">
-                      <template v-if="!row.local">
+                      <template v-if="row.origin !== 'EXTERNAL' && !row.local">
                         <button
                           v-if="row.status === 'FAILED' && row.retryable"
                           type="button"
@@ -300,7 +335,7 @@
                           删除
                         </button>
                       </template>
-                      <span v-else>—</span>
+                      <span v-else :title="row.opsTitle ?? undefined">—</span>
                     </td>
                   </tr>
                   <tr v-if="row.status === 'FAILED'" class="kp-doc-reason-row">
@@ -493,6 +528,7 @@ import {
   uploadKbDocument,
   type KbConnectionInput,
   type KbConnectionVo,
+  type KbDocumentListVo,
   type KbDocumentStatus,
   type KbDocumentVo,
   type KbKnowledgeBaseVo,
@@ -505,18 +541,23 @@ import {
   connectionDirtyState,
   connectionFingerprint,
   connectionFormError,
+  docOrigin,
+  documentOriginSubtitle,
   documentStatusText,
   documentStatusTone,
+  externalUnavailableNotice,
   failedDocReason,
   formatTestTime,
   hasAnyDirty,
   kbNamesFromList,
   KB_ACCEPT_ATTR,
   KB_DOCUMENT_POLL_INTERVAL_MS,
+  KB_EXTERNAL_DOC_HINT,
   KB_PROVIDER_FALLBACK,
   memberKbSummary,
   mergeKbProviders,
   mergeUploadedDocument,
+  normalizeDocumentListResult,
   providerSwitchHint,
   resolveConnectionUiStatus,
   resolveCurrentKbId,
@@ -593,6 +634,8 @@ const kbLoaded = ref(false);
 const currentKbId = ref('');
 
 const docs = ref<KbDocumentVo[]>([]);
+const docsExternalUnavailable = ref(false);
+const docsExternalMessage = ref<string | null>(null);
 const docsCounts = ref<Record<string, number | null>>({});
 const docsLoading = ref(false);
 const docsError = ref('');
@@ -718,6 +761,8 @@ const foldedConnectionSummary = computed(() => {
 const currentKb = computed(() => kbs.value.find((k) => k.id === currentKbId.value) ?? null);
 const currentKbName = computed(() => currentKb.value?.name || '');
 const docsCountLabel = computed(() => `${docs.value.length} 份文档`);
+const docOriginSubtitle = computed(() => documentOriginSubtitle(docs.value));
+const docExternalNotice = computed(() => externalUnavailableNotice(docsExternalUnavailable.value, docsExternalMessage.value));
 const memberSummary = computed(() => memberKbSummary(conn.value, docsCounts.value));
 const memberDocSummary = computed(() => {
   if (!conn.value || !conn.value.allowedKbIds.length) return '—';
@@ -730,7 +775,7 @@ const uploading = computed(() => uploads.value.length > 0);
 
 interface DocRow {
   key: string;
-  id: string | number;
+  id: string | number | null;
   fileName: string;
   status: KbDocumentStatus;
   statusText: string;
@@ -738,7 +783,11 @@ interface DocRow {
   errorMessage: string | null;
   externalDocId: string | null;
   retryable: boolean;
+  /** 客户端上传中的占位行（不是服务端文档） */
   local: boolean;
+  origin: 'LOCAL' | 'EXTERNAL';
+  /** 操作列 `—` 的悬停提示：外部上传行给只读管理提示，其余无 */
+  opsTitle: string | null;
 }
 
 const docRows = computed<DocRow[]>(() => {
@@ -754,20 +803,29 @@ const docRows = computed<DocRow[]>(() => {
       errorMessage: null,
       externalDocId: null,
       retryable: false,
-      local: true
+      local: true,
+      origin: 'LOCAL',
+      opsTitle: null
     }));
-  const remote: DocRow[] = docs.value.map((d) => ({
-    key: `d-${d.id}`,
-    id: d.id,
-    fileName: d.fileName,
-    status: d.uploadStatus,
-    statusText: documentStatusText(d.uploadStatus),
-    tone: documentStatusTone(d.uploadStatus),
-    errorMessage: d.errorMessage,
-    externalDocId: d.externalDocId,
-    retryable: !!String(d.externalDocId ?? '').trim(),
-    local: false
-  }));
+  const remote: DocRow[] = docs.value.map((d, index) => {
+    const origin = docOrigin(d.origin);
+    const id = d.id ?? null;
+    const hasId = id !== null && String(id).trim() !== '';
+    return {
+      key: hasId ? `d-${String(id)}` : `x-${String(d.externalDocId ?? d.fileName ?? '').trim()}#${index}`,
+      id,
+      fileName: d.fileName,
+      status: d.uploadStatus,
+      statusText: documentStatusText(d.uploadStatus),
+      tone: documentStatusTone(d.uploadStatus),
+      errorMessage: d.errorMessage,
+      externalDocId: d.externalDocId,
+      retryable: origin !== 'EXTERNAL' && !!String(d.externalDocId ?? '').trim(),
+      local: false,
+      origin,
+      opsTitle: origin === 'EXTERNAL' ? KB_EXTERNAL_DOC_HINT : null
+    };
+  });
   return [...local, ...remote];
 });
 
@@ -860,6 +918,20 @@ function reportDocFailure(kbId: string, message: string): void {
   else pendingDocFailures.set(kbId, [...(pendingDocFailures.get(kbId) ?? []), message]);
 }
 
+/** 文档列表结果落到面板状态：新响应 / 旧数组都先过纯函数归一（不因旧响应缺字段崩） */
+function applyDocsResult(result: KbDocumentListVo): void {
+  const list = normalizeDocumentListResult(result);
+  docs.value = list.items;
+  docsExternalUnavailable.value = list.externalUnavailable;
+  docsExternalMessage.value = list.externalMessage;
+}
+
+function resetDocsState(): void {
+  docs.value = [];
+  docsExternalUnavailable.value = false;
+  docsExternalMessage.value = null;
+}
+
 function applyConnToForm(c: KbConnectionVo | null, keepTest = false): void {
   applyingForm = true;
   try {
@@ -903,7 +975,7 @@ async function reload(): Promise<void> {
     applyConnToForm(connection);
     currentKbId.value = '';
     kbs.value = [];
-    docs.value = [];
+    resetDocsState();
     docsCounts.value = {};
     kbError.value = '';
     kbLoaded.value = false;
@@ -943,12 +1015,17 @@ async function loadKbs(): Promise<void> {
     syncCurrentKb(true);
   } catch (e) {
     if (disposed || seq !== kbSeq || conn.value !== c) return;
-    kbs.value = [];
     kbLoaded.value = false;
     kbError.value = kbErrorMessage(e, '知识库列表读取失败，请稍后重试');
-    currentKbId.value = '';
-    docs.value = [];
+    // 外库整体不可用时左栏保留错误与重试；右栏仍按连接里已保存的允许库拉文档，
+    // 由文档接口返回 externalUnavailable + 本地台账，避免本地文档被一起藏掉。
+    const fallback = kbsFromConnection(c);
+    kbs.value = fallback;
+    const next = resolveCurrentKbId(fallback, currentKbId.value, form.allowedKbIds);
+    currentKbId.value = next;
+    resetDocsState();
     docsError.value = '';
+    if (next) void loadDocuments(next);
   } finally {
     if (!disposed && seq === kbSeq && conn.value === c) kbLoading.value = false;
   }
@@ -960,7 +1037,7 @@ function syncCurrentKb(forceLoad: boolean): void {
   currentKbId.value = next;
   if (!next) {
     stopPoll();
-    docs.value = [];
+    resetDocsState();
     docsError.value = '';
     docsLoading.value = false;
     return;
@@ -973,7 +1050,7 @@ async function loadDocuments(kbId?: string): Promise<void> {
   const c = conn.value;
   const id = String(kbId ?? currentKbId.value ?? '').trim();
   if (!c || !id) {
-    docs.value = [];
+    resetDocsState();
     docsLoading.value = false;
     docsError.value = '';
     return;
@@ -988,11 +1065,13 @@ async function loadDocuments(kbId?: string): Promise<void> {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
     // 切回本库后，较早的读取可能漏掉刚完成的上传或重试。
     if (revision !== docRevision) return void loadDocuments(id);
-    docs.value = list;
+    applyDocsResult(list);
     schedulePoll();
   } catch (e) {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
     if (revision !== docRevision) return void loadDocuments(id);
+    docsExternalUnavailable.value = false;
+    docsExternalMessage.value = null;
     docsError.value = kbErrorMessage(e, '文档列表读取失败，请稍后重试');
   } finally {
     if (!disposed && seq === docSeq && conn.value === c) docsLoading.value = false;
@@ -1005,7 +1084,7 @@ async function loadMemberData(): Promise<void> {
   const ids = [...c.allowedKbIds];
   if (!ids.length) {
     kbs.value = [];
-    docs.value = [];
+    resetDocsState();
     docsCounts.value = {};
     docsLoading.value = false;
     docsError.value = '';
@@ -1016,19 +1095,27 @@ async function loadMemberData(): Promise<void> {
   docsError.value = '';
   stopPoll();
   try {
-    const results = await Promise.all(ids.map(async (id) => ({ id, list: await listKbDocuments(id) })));
+    const results = await Promise.all(
+      ids.map(async (id) => ({ id, list: normalizeDocumentListResult(await listKbDocuments(id)) }))
+    );
     if (disposed || seq !== docSeq || conn.value !== c) return;
     const counts: Record<string, number | null> = {};
-    for (const r of results) counts[r.id] = r.list.length;
+    for (const r of results) counts[r.id] = r.list.items.length;
     docsCounts.value = counts;
     kbs.value = kbsFromConnection(c, counts);
     const next = resolveCurrentKbId(kbs.value, currentKbId.value, ids);
     currentKbId.value = next;
     const hit = results.find((r) => r.id === next);
-    docs.value = hit ? hit.list : [];
+    if (hit) {
+      applyDocsResult(hit.list);
+    } else {
+      resetDocsState();
+    }
     schedulePoll();
   } catch (e) {
     if (disposed || seq !== docSeq || conn.value !== c) return;
+    docsExternalUnavailable.value = false;
+    docsExternalMessage.value = null;
     docsError.value = kbErrorMessage(e, '文档列表读取失败，请稍后重试');
     kbs.value = kbsFromConnection(c, docsCounts.value);
   } finally {
@@ -1047,8 +1134,10 @@ async function refreshDocs(): Promise<void> {
     const list = await listKbDocuments(id);
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
     if (revision !== docRevision) return void refreshDocs();
-    docs.value = list;
-    if (!canWrite.value) docsCounts.value = { ...docsCounts.value, [id]: list.length };
+    applyDocsResult(list);
+    if (!canWrite.value) docsCounts.value = { ...docsCounts.value, [id]: docs.value.length };
+    // 外部服务恢复后顺带把左栏 503 旧错误刷掉（避免右栏已恢复、左栏仍报错同屏矛盾）
+    if (kbError.value) void loadKbs();
     schedulePoll();
   } catch {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
@@ -1114,7 +1203,7 @@ function onToggleKb(id: string, checked: boolean): void {
 function selectKb(id: string): void {
   if (!canWrite.value || id === currentKbId.value) return;
   currentKbId.value = id;
-  docs.value = [];
+  resetDocsState();
   docsError.value = '';
   showPendingDocFailures(id);
   void loadDocuments(id);
@@ -1385,10 +1474,11 @@ function onDrop(e: DragEvent): void {
 }
 
 async function onRetry(row: DocRow): Promise<void> {
+  if (row.id === null || row.id === undefined) return;
   const idKey = String(row.id);
   const kbId = currentKbId.value;
   const busyKey = docBusyKey(kbId, idKey);
-  if (!canWrite.value || row.local || busyDocIds.value.includes(busyKey)) return;
+  if (!canWrite.value || row.local || row.origin === 'EXTERNAL' || busyDocIds.value.includes(busyKey)) return;
   const session = sessionEpoch.value;
   busyDocIds.value = [...busyDocIds.value, busyKey];
   try {
@@ -1399,7 +1489,9 @@ async function onRetry(row: DocRow): Promise<void> {
       if (doc) {
         if (!doc.kbId || doc.kbId === kbId) docs.value = mergeUploadedDocument(docs.value, doc);
       } else {
-        docs.value = docs.value.map((d) => (String(d.id) === idKey ? { ...d, uploadStatus: 'PARSING' as KbDocumentStatus, errorMessage: null } : d));
+        docs.value = docs.value.map((d) =>
+          d.id !== null && String(d.id) === idKey ? { ...d, uploadStatus: 'PARSING' as KbDocumentStatus, errorMessage: null } : d
+        );
       }
       schedulePoll();
     }
@@ -1412,10 +1504,11 @@ async function onRetry(row: DocRow): Promise<void> {
 }
 
 async function onDelete(row: DocRow): Promise<void> {
+  if (row.id === null || row.id === undefined) return;
   const idKey = String(row.id);
   const kbId = currentKbId.value;
   const busyKey = docBusyKey(kbId, idKey);
-  if (!canWrite.value || row.local || busyDocIds.value.includes(busyKey)) return;
+  if (!canWrite.value || row.local || row.origin === 'EXTERNAL' || busyDocIds.value.includes(busyKey)) return;
   const session = sessionEpoch.value;
   try {
     await ElMessageBox.confirm(
@@ -1433,7 +1526,7 @@ async function onDelete(row: DocRow): Promise<void> {
     if (!isSessionCurrent(session)) return;
     if (currentKbId.value === kbId) {
       docRevision++;
-      docs.value = docs.value.filter((d) => String(d.id) !== idKey);
+      docs.value = docs.value.filter((d) => d.id === null || String(d.id) !== idKey);
       ElMessage.success('已删除');
     }
   } catch (e) {
@@ -1809,6 +1902,32 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-foreground);
+}
+.kp-doc-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kp-doc-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kp-doc-origin {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--dcs-radius-xs);
+  background: var(--color-surface);
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.kp-doc-external-notice {
+  align-items: center;
 }
 .kp-doc-badge {
   display: inline-flex;

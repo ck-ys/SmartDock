@@ -706,6 +706,11 @@
                   @click.stop="pickModel(String(o.configId))"
                 >
                   <span class="mn" :title="o.modelName">{{ o.modelName }}</span>
+                  <span
+                    v-if="rowTagOf(o)"
+                    class="mtag"
+                    :class="rowTagOf(o) === 'default' ? 'mtag-def' : 'mtag-last'"
+                  >{{ modelRowTagLabel(rowTagOf(o)) }}</span>
                   <span v-if="visionOn(o)" class="vb">视觉</span>
                   <span class="mrate" data-model-rate>{{ formatFinalMultiplier(o) }}</span>
                   <span v-if="isModelOn(o)" class="ck2"><IconSpan name="check" :size="14" /></span>
@@ -756,6 +761,9 @@
               </div>
             </div>
           </div>
+
+            <!-- Q4/Q5：选择器底部说明行——从 Q4 卡片进来只讲「切换不自动重发」；平时讲新任务沿用「上次使用」 -->
+            <p v-if="pickerHintText" class="zpicker-hint" data-picker-hint>{{ pickerHintText }}</p>
 
           <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
             <div
@@ -886,6 +894,11 @@
     <!-- 专家团（第三期）：新任务已选团、尚未开跑时的换团提示；开跑后不再显示 -->
     <p v-if="showTeamNewTaskHint" class="hint team-hint">新任务开始后不能中途换团；需要换团时新建一条任务即可。</p>
     <p class="hint">内容由 AI 生成，请注意核对</p>
+    <!-- Q6-1（2026-12-31 拍板）：审慎专家的辅助参考灰字行（仅 cautious=true 显示；原顶部横幅改到此行，详情打开非模态提醒卡） -->
+    <p v-if="cautiousHint" class="hint cautious-hint" data-cautious-hint>
+      <span class="ch-tx">{{ cautiousHint }}</span>
+      <button type="button" class="ch-detail" data-cautious-detail @click="emit('cautious-detail')">详情 ›</button>
+    </p>
     <!-- 隐藏文件选择（ATTACH：Q13 accept 与白名单同源，去掉 .ppt） -->
     <input ref="fileInputRef" type="file" hidden multiple :accept="ATTACH_ACCEPT" @change="onFileChange" />
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
@@ -977,6 +990,7 @@ import {
 import { buildPastedTextMeta, isLongPasteText, pastedTextChipLabel } from './pasteText';
 import { PROMPT_HISTORY_MAX, appendPromptHistory, promptHistoryDown, promptHistoryUp, readPromptHistory } from './composerHistory';
 import { conversationAddRows, fileAddRows } from './composerAddMenu';
+import { cautiousHintText, type CautiousExpertLike } from './cautiousNotice';
 import { choosePopupSide, clampOpenWidth, popupMaxHeight } from './popupGeometry';
 import { formatFinalMultiplier } from '@/utils/modelRate';
 import { matchAiCapability } from '@/api/smartdock/ai';
@@ -1009,7 +1023,19 @@ import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
 import { composeSendTextWithQuotes, removeFileQuoteAt, splitLeadingFileQuotes, upsertFileQuote, type FileQuoteRef } from './fileQuote';
-import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import {
+  adoptLegacyModelPin,
+  defaultOutsideScopeName,
+  effortIndexFromPointer,
+  filterPickerModels,
+  healModelPin,
+  modelPickerHint,
+  modelRowTag,
+  modelRowTagLabel,
+  nextModelPin,
+  pickerTriggerLabel,
+  visionBadgeOn
+} from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
 import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT } from '@/components/BillingClosedNotice/billingNotice';
 import { CTX_POP_MARGIN, ctxPopShift } from './ctxPopGeometry';
@@ -1064,12 +1090,16 @@ const props = defineProps<{
   /** 是否智能体工作台宿主：Q4 上下文浮层新结构/文案/剩余条只给工作台；
    *  旧 /ai/assistant 与旧后台抽屉保持原结构（默认 false） */
   agentWorkspace?: boolean;
+  /** Q6-1（2026-12-31 拍板）：当前选中的审慎专家；仅 cautious=true 时输入框下方显示灰字行 */
+  cautiousExpert?: CautiousExpertLike | null;
 }>();
 /* ===== 专家 / 专家团入口（统一 ExpertTeamPicker 接管选择与锁定隐藏，这里只保留新任务换团提示） ===== */
 /** 新任务已选团、尚未开跑时的换团提示（开跑后不再显示） */
 const showTeamNewTaskHint = computed(
   () => !!props.agentWorkspace && !!selectedTeam.value && !teamInConversation.value && !!props.state.draftMode
 );
+/** Q6-1：审慎专家灰字行文案（非审慎专家为空串，不渲染） */
+const cautiousHint = computed(() => cautiousHintText(props.cautiousExpert));
 
 /** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
 const todoCapsule = computed(() => {
@@ -1116,6 +1146,10 @@ const emit = defineEmits<{
   'edit-submit': [text: string, stamp: string, fwd: Record<string, unknown>, attachments?: SentAttachmentCard[]];
   /** Q8 消息编辑：编辑条上的「取消」 */
   'edit-cancel': [];
+  /** Q6-1：点输入框下方灰字「详情 ›」——宿主打开非模态审慎提醒卡 */
+  'cautious-detail': [];
+  /** Q4/Q5：把当前模型是否管理员默认 / 默认是否可用实时告知宿主（决定提示卡条件按钮） */
+  'model-state': [state: { currentIsDefault: boolean; canUseDefault: boolean }];
 }>();
 
 const QN = '①②③④⑤⑥⑦⑧⑨';
@@ -4157,6 +4191,7 @@ const canManageModels = checkPermi(['smartdock:ai:add', 'smartdock:ai:edit']);
 function goManageModels() {
   comboPopOpen.value = false;
   comboLockedWidth.value = null;
+  pickerHintMode.value = 'normal';
   void router.push('/tenant/ai-config');
 }
 /** Q2-1：空态卡「去模型设置」——先关弹层，再跳设置页模型分节 */
@@ -4182,12 +4217,67 @@ const effortHintLeft = computed(() => {
   const ratio = effortHover.value < 0 ? 0 : effortHover.value / n;
   return `calc(14px + (100% - 28px) * ${ratio})`;
 });
-/** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
+/** Q5-1：手选模型 pin——localStorage 按 租户+账号+范围 分键（无 threadId），新任务与刷新都沿用 */
 const modelPin = ref<string | null>(null);
 const defaultConfigId = computed(() => {
   const id = modelChoice.value?.assistantDefaultConfigId;
   return id != null ? String(id) : null;
 });
+/** Q4：当前生效模型是否就是管理员默认 / 默认模型是否可用（默认信息未拉到时不冒充可用） */
+const currentIsDefaultModel = computed(() => {
+  if (!defaultConfigId.value) {
+    return false;
+  }
+  return !modelPin.value || modelPin.value === defaultConfigId.value;
+});
+const canUseDefaultModel = computed(() => {
+  const mc = modelChoice.value;
+  if (!mc || !defaultConfigId.value) {
+    return false;
+  }
+  return mc.defaultSelectable !== false;
+});
+watch(
+  [currentIsDefaultModel, canUseDefaultModel],
+  () => {
+    emit('model-state', {
+      currentIsDefault: currentIsDefaultModel.value,
+      canUseDefault: canUseDefaultModel.value
+    });
+  },
+  { immediate: true }
+);
+/** Q4/Q5：选择器底部说明行模式与默认厂商名（拿不到就留空走通用指路，不编造） */
+const pickerHintMode = ref<'normal' | 'switch'>('normal');
+const defaultProviderLabel = computed(() => {
+  const id = defaultConfigId.value;
+  if (!id) {
+    return '';
+  }
+  const hit = modelOptions.value.find((o) => String(o.configId) === id);
+  return hit ? String(hit.providerName || hit.provider || '') : '';
+});
+const defaultInViewProvider = computed(() => {
+  const id = defaultConfigId.value;
+  if (!id || !viewProvider.value) {
+    return false;
+  }
+  return modelOptions.value.some(
+    (o) => String(o.configId) === id && String(o.provider ?? '') === viewProvider.value
+  );
+});
+const pickerHintText = computed(() =>
+  modelPickerHint({
+    mode: pickerHintMode.value,
+    hasPin: !!modelPin.value && modelPin.value !== defaultConfigId.value,
+    defaultProviderLabel: defaultProviderLabel.value,
+    defaultInView: defaultInViewProvider.value,
+    viewProviderLabel: viewProviderLabel.value
+  })
+);
+function rowTagOf(o: { configId: string | number }): ReturnType<typeof modelRowTag> {
+  return modelRowTag(o.configId, defaultConfigId.value, modelPin.value);
+}
 /** 选中态（2026-12-17 去掉「跟随默认」行）：有 pin 认 pin；没 pin 认默认行，默认缺失时认生效兜底行 */
 function isModelOn(o: { configId: string | number }) {
   if (modelPin.value) {
@@ -4198,30 +4288,44 @@ function isModelOn(o: { configId: string | number }) {
   }
   return effectiveRow.value ? String(o.configId) === String(effectiveRow.value.configId) : false;
 }
-function modelPinKey(tid: string): string {
-  return scopedAssistantKey('modelPin', identity.value, getActiveScope(), tid);
+function modelPinKey(): string {
+  return scopedAssistantKey('modelPin', identity.value, getActiveScope());
 }
 function readPin() {
-  const tid = props.state.threadId;
-  if (!tid) {
-    modelPin.value = null;
-    return;
-  }
   try {
-    modelPin.value = localStorage.getItem(modelPinKey(tid));
+    let raw = localStorage.getItem(modelPinKey());
+    if (!raw) {
+      const legacy = adoptLegacyModelPin(modelPinKey(), localStorage);
+      if (legacy) {
+        raw = legacy.pin;
+        localStorage.setItem(modelPinKey(), legacy.pin);
+        for (const key of legacy.legacyKeys) {
+          localStorage.removeItem(key);
+        }
+      }
+    }
+    modelPin.value = raw;
   } catch {
     modelPin.value = null;
   }
   // pin 自愈：选中行已不在可用清单（停用/下架）→ 清除回跟随默认。
-  // options 未加载（挂载早于 choice 请求返回）时跳过——refreshChoice 拉到清单后会再校验，
+  // options 未加载（挂载早于 choice 请求返回）时 healModelPin 原样保留——refreshChoice 拉到清单后会再校验，
   // 防误删合法 pin（E2E 实证：threadId watch 的 readPin 先跑、options 仍空 → 合法 pin 被清）
-  if (modelPin.value && modelOptions.value.length > 0 && !modelOptions.value.some((o) => String(o.configId) === modelPin.value)) {
+  const healed = healModelPin(
+    modelPin.value,
+    modelOptions.value.map((o) => String(o.configId))
+  );
+  if (healed !== modelPin.value) {
     try {
-      localStorage.removeItem(modelPinKey(tid));
+      if (healed) {
+        localStorage.setItem(modelPinKey(), healed);
+      } else {
+        localStorage.removeItem(modelPinKey());
+      }
     } catch {
       /* 忽略 */
     }
-    modelPin.value = null;
+    modelPin.value = healed;
   }
 }
 function pickModel(cid: string | null) {
@@ -4233,27 +4337,30 @@ function pickModel(cid: string | null) {
   if (cid && defaultConfigId.value && cid === defaultConfigId.value) {
     cid = null;
   }
-  modelPin.value = cid;
+  const nextPin = nextModelPin(cid, defaultConfigId.value);
+  modelPin.value = nextPin;
   try {
-    const tid = props.state.threadId;
-    if (tid) {
-      if (cid) {
-        localStorage.setItem(modelPinKey(tid), cid);
-      } else {
-        localStorage.removeItem(modelPinKey(tid));
-      }
+    if (nextPin) {
+      localStorage.setItem(modelPinKey(), nextPin);
+    } else {
+      localStorage.removeItem(modelPinKey());
     }
   } catch {
     /* 忽略 */
   }
-  const hit = cid ? modelOptions.value.find((o) => String(o.configId) === cid) : null;
-  pushToast(hit ? `本会话已切换：${hit.modelName}` : '本会话已恢复跟随默认模型', 'ok');
+  const hit = nextPin ? modelOptions.value.find((o) => String(o.configId) === nextPin) : null;
+  pushToast(hit ? `已切换：${hit.modelName}，新任务将沿用` : '已恢复跟随默认模型', 'ok');
   comboPopOpen.value = false;
   comboLockedWidth.value = null;
   providerMenuOpen.value = false;
   providerHoverOpened = false;
+  pickerHintMode.value = 'normal';
   comboTriggerRef.value?.focus();
   void refreshCapability();
+}
+/** Q4：卡片「用默认模型再问一次」——清 pin 回到跟随管理员默认（不自行重发，由宿主接着发原问题） */
+function switchToDefault() {
+  pickModel(null);
 }
 /** 输入条弹层互斥（视觉席实证：档位弹层与＋面板能同时展开、叠层露半截） */
 function closePops(keep: 'add' | 'auto' | 'combo' | null) {
@@ -4262,6 +4369,7 @@ function closePops(keep: 'add' | 'auto' | 'combo' | null) {
   if (keep !== 'combo') {
     comboPopOpen.value = false;
     comboLockedWidth.value = null;
+    pickerHintMode.value = 'normal';
   }
 }
 function toggleAddPop() {
@@ -4340,7 +4448,7 @@ watch(comboPopOpen, (open, _, onCleanup) => {
     viewport?.removeEventListener('scroll', syncComboDir);
   });
 });
-function openComboPop() {
+function openComboPop(mode: 'normal' | 'switch' = 'normal') {
   // Q10/Q11：打开前先量宽并锁死（max(原宽, 8rem)），弹层移出触发钮后布局不抖
   const triggerRect = comboTriggerRef.value?.getBoundingClientRect();
   comboLockedWidth.value = clampOpenWidth(triggerRect?.width ?? 0);
@@ -4353,6 +4461,7 @@ function openComboPop() {
   pickerQuery.value = '';
   providerMenuOpen.value = false;
   providerHoverOpened = false;
+  pickerHintMode.value = mode;
   comboPopOpen.value = true;
   closePops('combo');
   // ZCode 打开即把焦点送进搜索框；关闭回入口 pill
@@ -4360,6 +4469,13 @@ function openComboPop() {
   for (const o of pickerModels.value.slice(0, 40)) {
     void ensureVision(o);
   }
+}
+/** Q4：从当天免费额度用完提示卡「换一个模型」打开选择器——只切模型不自动重发 */
+function openModelPicker(_mode: 'normal' | 'switch' = 'switch') {
+  if (!choiceOn.value) {
+    return;
+  }
+  openComboPop('switch');
 }
 function closeComboPop() {
   if (!comboPopOpen.value) {
@@ -4369,6 +4485,7 @@ function closeComboPop() {
   comboLockedWidth.value = null;
   providerMenuOpen.value = false;
   providerHoverOpened = false;
+  pickerHintMode.value = 'normal';
   comboTriggerRef.value?.focus();
 }
 function toggleComboPop() {
@@ -4512,13 +4629,10 @@ async function refreshChoice() {
     // P2 修复（2026-10-09 Q7）：管理员关掉「允许自选」→ 本会话 pin 即刻清除——
     // 否则 runTurn 出口仍按残留 pin 上行 modelConfigId（后端双闸会拒，但 pill/上行不诚实）
     if (modelChoice.value.allowUserSwitch !== '1') {
-      const tid = props.state.threadId;
-      if (tid) {
-        try {
-          localStorage.removeItem(modelPinKey(tid));
-        } catch {
-          /* 忽略 */
-        }
+      try {
+        localStorage.removeItem(modelPinKey());
+      } catch {
+        /* 忽略 */
       }
       modelPin.value = null;
     }
@@ -5285,6 +5399,10 @@ defineExpose({
   closeAllPops,
   hasOpenPop,
   escClosePop,
+  /** Q4：宿主从提示卡「换一个模型」打开模型选择器（只切模型不自动重发） */
+  openModelPicker,
+  /** Q4：宿主从提示卡「用默认模型再问一次」切回管理员默认模型 */
+  switchToDefault,
   /** Q8：编辑提交成功、新消息已发出后由宿主调用——清掉刚发出去的那句，再把进入编辑时暂存的整套草稿放回输入框 */
   finishEditSend: (stash: string) => {
     clearSentDraft();
@@ -6980,6 +7098,25 @@ html[data-palette='zcode'] .dcs-comp {
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    /* Q4/Q5：默认行绿色「默认」、手选非默认行灰色「上次使用」——不挤占名称/倍率/勾选布局 */
+    .mtag {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      border-radius: 4px;
+      font-size: 12px;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+    .mtag-def {
+      color: var(--dcs-color-success);
+      background: var(--dcs-color-success-light-9);
+    }
+    .mtag-last {
+      color: var(--dcs-text-secondary);
+      background: var(--el-fill-color-light);
+    }
     .ck2 {
       flex: none;
       display: flex;
@@ -6994,12 +7131,21 @@ html[data-palette='zcode'] .dcs-comp {
       font-weight: 600;
     }
   }
+  /* Q4/Q5：选择器底部说明行——图内折行，窄屏不横向溢出 */
+  .zpicker-hint {
+    margin: 4px 6px 2px;
+    padding-top: 6px;
+    border-top: 1px solid var(--color-border, var(--dcs-border-color-light-7, var(--el-border-color-lighter)));
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dcs-text-secondary);
+    overflow-wrap: anywhere;
+  }
   .zempty {
     padding: 18px 8px;
     text-align: center;
     font-size: 12px;
     color: var(--dcs-text-placeholder);
-
     button {
       margin-top: 6px;
       border: none;
@@ -7738,12 +7884,60 @@ html[data-palette='zcode'] .dcs-comp {
     gap: 1px;
   }
 }
+/* Q6-1（2026-12-31 拍板）：审慎专家辅助参考灰字行——1440 一行约 18px、390 自动换行约 42px，不横向溢出 */
+.cautious-hint {
+  margin: 6px auto 0;
+  max-width: var(--dcs-col-max, 900px);
+  padding: 0 10px;
+  box-sizing: border-box;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  color: var(--dcs-text-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+
+  .ch-tx {
+    overflow-wrap: anywhere;
+  }
+
+  .ch-detail {
+    margin-left: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcs-text-secondary);
+    font-family: inherit;
+    font-size: var(--dcs-font-xs);
+    line-height: 1.5;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dcs-text-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--el-color-primary);
+      outline-offset: 2px;
+      border-radius: var(--dcs-radius-sm);
+    }
+  }
+}
+/* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词；
+   Q6-1：窄屏灰字行按两行约 42px（12px × 1.75 × 2）留出行高 */
 @media (max-width: 640px) {
   .brow:not(.workspace-tools) .combowrap {
     flex-shrink: 0;
   }
   .brow .combowrap .mpill .tlabel {
     max-width: 124px;
+  }
+  .cautious-hint {
+    line-height: 1.75;
+  }
+  .cautious-hint .ch-detail {
+    line-height: 1.75;
   }
 }
 /* AU-32: 上传中 chip 呼吸闪烁 */

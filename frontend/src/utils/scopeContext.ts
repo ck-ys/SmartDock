@@ -303,6 +303,7 @@ function planLegacyMigration(
   //    assistant:<name>:<uid> 或 assistant:<name>:<uid>:<rest>
   //    包括 pins / lastUse / lastAsk / modelPin / skill / webOn / thread / gateOk 等。
   //    注意：assistant:favs、assistant:favs:migrated、assistant:pins 等全局键没有 userId 段，不会命中。
+  //    modelPin 旧键带 threadId，迁移后会落到带后缀的键；Composer.readPin 用 adoptLegacyModelPin 收回并删除。
   if (key.startsWith('assistant:')) {
     const parts = key.split(':');
     if (parts.length >= 3 && parts[1] && parts[2] === uid) {

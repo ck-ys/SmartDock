@@ -242,3 +242,104 @@ describe('TurnBlock：知识库来源卡与引用', () => {
     expect(root.querySelector('.kb-empty')).toBeNull();
   });
 });
+
+describe('TurnBlock：系统先查知识库（knowledge_pre_search）展示', () => {
+  function preTurn(over: Partial<AssistantTurn> = {}): AssistantTurn {
+    return makeTurn({
+      steps: [],
+      toolCalls: 0,
+      knowledgePreSearch: true,
+      ...over
+    });
+  }
+
+  it('OK 且有引用：状态行「已查知识库 · 命中 N 条」+ 来源卡 + 尾注「本回答引用了知识库 N 条资料」', async () => {
+    const root = await mount(preTurn({ knowledgeStatus: 'OK', knowledgeSources: SOURCES }));
+    const t = text(root);
+    expect(t).toContain('已查知识库 · 命中 2 条');
+    expect(root.querySelector('.kb-presearch')?.textContent).toContain('已查知识库 · 命中 2 条');
+    expect(root.querySelectorAll('.ks-card').length).toBe(2);
+    expect(root.querySelector('.kb-footnote')?.textContent).toContain('本回答引用了知识库 2 条资料');
+    expect(root.querySelector('.kb-notice')).toBeNull();
+    expect(root.querySelector('.kb-empty')).toBeNull();
+  });
+
+  it('EMPTY：状态行「未命中相关资料」+ 通用知识尾注，不伪造来源卡', async () => {
+    const root = await mount(preTurn({ knowledgeStatus: 'EMPTY', knowledgeSources: [] }));
+    const t = text(root);
+    expect(t).toContain('未命中相关资料');
+    expect(root.querySelector('.kb-presearch')?.textContent).toContain('未命中相关资料');
+    expect(root.querySelector('.kb-footnote')?.textContent).toContain(
+      '知识库里没有找到相关资料，以下内容来自模型通用知识'
+    );
+    expect(root.querySelector('.kb-empty')).toBeNull();
+    expect(root.querySelectorAll('.ks-card').length).toBe(0);
+  });
+
+  it('DEGRADED：状态行「知识库暂不可用」+ 通用知识尾注，不伪造来源卡', async () => {
+    const root = await mount(preTurn({ knowledgeStatus: 'DEGRADED', knowledgeSources: [] }));
+    const t = text(root);
+    expect(t).toContain('知识库暂不可用');
+    expect(root.querySelector('.kb-notice.degraded')).toBeTruthy();
+    expect(root.querySelector('.kb-footnote')?.textContent).toContain(
+      '知识库里没有找到相关资料，以下内容来自模型通用知识'
+    );
+    expect(root.querySelectorAll('.ks-card').length).toBe(0);
+  });
+
+  it('BLOCKED：沿用阻断拒绝卡、隐藏普通错误卡，不显示命中/尾注', async () => {
+    const root = await mount(
+      preTurn({
+        phase: 'error',
+        knowledgeStatus: 'BLOCKED',
+        knowledgeSources: [],
+        errorMsg: '服务开小差了'
+      })
+    );
+    const t = text(root);
+    expect(t).toContain('知识库不可用，本次未回答，请稍后重试');
+    expect(text(root.querySelector('.tstat') as HTMLElement)).toContain('已停止 · 知识库不可用');
+    expect(text(root.querySelector('.tstat') as HTMLElement)).not.toContain('没等到回答');
+    expect(root.querySelector('.kb-notice.blocked')).toBeTruthy();
+    expect(t).not.toContain('服务开小差了');
+    expect(root.querySelector('.kb-footnote')).toBeNull();
+    expect(root.querySelector('.kb-presearch')).toBeNull();
+    expect(root.querySelectorAll('.ks-card').length).toBe(0);
+  });
+
+  it('模型自查流程（无 knowledgePreSearch）不显示系统先查专用状态行 / 尾注，原有文案不变', async () => {
+    const okRoot = await mount(makeTurn());
+    const okText = text(okRoot);
+    expect(okRoot.querySelector('.kb-presearch')).toBeNull();
+    expect(okRoot.querySelector('.kb-footnote')).toBeNull();
+    expect(okText).not.toContain('已查知识库');
+    expect(okText).not.toContain('本回答引用了知识库');
+    expect(okText).toContain('查询知识库');
+    expect(okText).toContain('找到 2 条资料');
+
+    const emptyRoot = await mount(
+      makeTurn({
+        knowledgeSources: [],
+        knowledgeStatus: 'EMPTY',
+        steps: [knowledgeStep({ resultFull: JSON.stringify({ tool: 'knowledge_search', status: 'EMPTY', references: [] }) })]
+      })
+    );
+    expect(emptyRoot.querySelector('.kb-empty')?.textContent).toContain('知识库里没有找到相关资料');
+    expect(emptyRoot.querySelector('.kb-presearch')).toBeNull();
+    expect(emptyRoot.querySelector('.kb-footnote')).toBeNull();
+  });
+
+  it('EMPTY / DEGRADED 且模型无正文（空回答）不显示通用知识尾注', async () => {
+    const root = await mount(
+      preTurn({
+        knowledgeStatus: 'EMPTY',
+        knowledgeSources: [],
+        bufText: '',
+        textSegs: [],
+        shownLen: 0,
+        answerHtml: ''
+      })
+    );
+    expect(root.querySelector('.kb-footnote')).toBeNull();
+  });
+});

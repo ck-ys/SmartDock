@@ -185,6 +185,7 @@ class AssistantKbCallLogServiceTest {
         KbCallLog entity = row(11L, 100L, "年假有几天");
         entity.setErrorType("TIMEOUT");
         entity.setStatus("DEGRADED");
+        entity.setTriggerType("SYSTEM");
         when(callLogMapper.selectPage(eq(TENANT), any(), any(), any(), any(), any(), anyLong(), anyInt()))
             .thenReturn(List.of(entity));
 
@@ -203,6 +204,19 @@ class AssistantKbCallLogServiceTest {
         assertThat(vo.status()).isEqualTo("DEGRADED");
         assertThat(vo.errorType()).isEqualTo("TIMEOUT");
         assertThat(vo.createTime()).isEqualTo(LocalDateTime.of(2026, 12, 28, 9, 30));
+        assertThat(vo.triggerType()).isEqualTo("SYSTEM");
+    }
+
+    @Test
+    void oldRowsWithoutTriggerTypeKeepNull() {
+        when(callLogMapper.countByQuery(eq(TENANT), any(), any(), any(), any(), any())).thenReturn(1L);
+        when(callLogMapper.selectPage(eq(TENANT), any(), any(), any(), any(), any(), anyLong(), anyInt()))
+            .thenReturn(List.of(row(12L, 100L, "旧数据")));
+
+        KbCallLogPageVo page = service.page(TENANT, bo(1, 20, null, null, null, null, null), NOW);
+
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().get(0).triggerType()).isNull();
     }
 
     @Test

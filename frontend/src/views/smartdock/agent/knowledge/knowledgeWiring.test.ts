@@ -137,7 +137,7 @@ describe('KnowledgePanel.vue：来源合规、状态齐全、轮询可清理', (
     expect(tpl).toContain('v-else-if="!canWrite"');
     expect(tpl).toContain('class="kp-summary"');
     expect(tpl).toContain('仅管理员可修改知识库连接与密钥；你可以查看文档');
-    expect(tpl).toContain('<td class="kp-doc-ops"><span>—</span></td>');
+    expect(tpl).toMatch(/<td class="kp-doc-ops">\s*<span :title="row\.opsTitle \?\? undefined">—<\/span>\s*<\/td>/);
     expect(tpl).toContain('v-if="canWrite"');
     // 成员分支不得出现连接输入 / 上传 / 删除按钮
     const memberBranch = tpl.slice(tpl.indexOf('v-else-if="!canWrite"'), tpl.indexOf('<!-- 管理员：工作台'));
@@ -298,6 +298,87 @@ describe('KnowledgePanel.vue：390 手机档无横向溢出关键样式守卫', 
     expect(m640).toMatch(/\.kp-doc-ops button\s*\{[^}]*min-height:\s*44px/);
     expect(m640).toMatch(/\.kp-status-action\s*\{[^}]*min-height:\s*44px/);
     expect(m640).toMatch(/\.kp-doc-head\s*\{[^}]*flex-wrap:\s*wrap/);
+  });
+});
+
+describe('Q3 知识库文档列表同源展示接线守卫（2026-12-31 专家包 / 知识库优化批）', () => {
+  const api = read(path.join(FRONTEND, 'src/api/smartdock/assistant/knowledge.ts'));
+  const panel = read(path.join(HERE, 'KnowledgePanel.vue'));
+  const tpl = panel.slice(0, panel.lastIndexOf('</template>'));
+  const view = read(path.join(HERE, 'knowledgeView.ts'));
+
+  it('API：新增 KbDocumentListVo / origin / readOnly；listKbDocuments 返回新结构并兼容旧数组', () => {
+    expect(api).toContain('export type KbDocumentOrigin');
+    expect(api).toMatch(
+      /export interface KbDocumentListVo\s*\{[\s\S]*?items:\s*KbDocumentVo\[\];[\s\S]*?externalUnavailable:\s*boolean;[\s\S]*?externalMessage:\s*string \| null;/
+    );
+    expect(api).toMatch(
+      /export interface KbDocumentVo\s*\{[\s\S]*?origin:\s*KbDocumentOrigin;[\s\S]*?readOnly:\s*boolean;/
+    );
+    expect(api).toContain('id: string | number | null;');
+    expect(api).toContain('export function unwrapKbDocumentList');
+    expect(api).toMatch(/export async function listKbDocuments\([^)]*\): Promise<KbDocumentListVo>/);
+  });
+
+  it('纯函数：计数 / origin 判定 / 降级提示 / 旧响应兼容全部走 knowledgeView.ts', () => {
+    for (const name of [
+      'export function docOrigin',
+      'export function documentOriginCounts',
+      'export function documentOriginSubtitle',
+      'export function externalUnavailableNotice',
+      'export function normalizeDocumentListResult',
+      'export const KB_EXTERNAL_DOC_HINT',
+      'export const KB_EXTERNAL_UNAVAILABLE_TEXT'
+    ]) {
+      expect(view).toContain(name);
+    }
+    expect(view).toContain('非本系统上传，请到知识库服务里管理');
+    expect(view).toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
+  });
+
+  it('KnowledgePanel 接线：两套视图共用副标题 / 外部标签 / 只读操作提示 / 降级提示且不再挂未授权重试按钮', () => {
+    expect(panel).toContain("from './knowledgeView'");
+    for (const fn of [
+      'docOrigin',
+      'documentOriginSubtitle',
+      'externalUnavailableNotice',
+      'normalizeDocumentListResult',
+      'KB_EXTERNAL_DOC_HINT'
+    ]) {
+      expect(panel).toContain(fn);
+    }
+    // 两套视图都渲染副标题、外部标签、降级提示
+    expect((tpl.match(/kp-doc-origin-sub/g) ?? []).length).toBe(2);
+    expect((tpl.match(/class="kp-doc-origin"/g) ?? []).length).toBe(2);
+    expect((tpl.match(/kp-doc-external-notice/g) ?? []).length).toBe(2);
+    expect(tpl).toContain('外部上传');
+    expect(tpl).toContain('row.opsTitle ?? undefined');
+    expect(panel).toContain('const docOriginSubtitle = computed(() => documentOriginSubtitle(docs.value));');
+    expect(panel).toContain('const docExternalNotice = computed(() =>');
+    // 降级提示条只做说明，不挂「重试」按钮（审查 B-08：未授权补按钮/追加句）
+    expect(panel).not.toContain('@click="retryDocuments"');
+    expect(panel).not.toContain('function retryDocuments');
+    expect(panel).not.toContain('kp-docs-external-retry');
+    // 左栏恢复后清掉降级态（审查 B-07：不能留着旧 503 提示）
+    expect(panel).toContain('if (kbError.value) void loadKbs();');
+    expect(tpl).toContain('role="status"');
+    // 外部行不得出现删除/重试按钮：模板按 origin 区分，操作函数再守一道
+    expect(tpl).toContain("row.origin !== 'EXTERNAL'");
+    const retryBody = panel.slice(panel.indexOf('async function onRetry'), panel.indexOf('async function onDelete'));
+    expect(retryBody).toContain("row.origin === 'EXTERNAL'");
+    const deleteBody = panel.slice(panel.indexOf('async function onDelete'), panel.indexOf('/* ---------- 生命周期'));
+    expect(deleteBody).toContain("row.origin === 'EXTERNAL'");
+  });
+
+  it('样式守卫：外部标签不折行、窄屏不撑破表格（新增样式只用令牌）', () => {
+    const style = panel.slice(panel.indexOf('<style'));
+    for (const head of ['.kp-doc-name-wrap {', '.kp-doc-name-text {', '.kp-doc-origin {', '.kp-doc-external-notice {']) {
+      expect(style).toContain(head);
+    }
+    const origin = style.slice(style.indexOf('.kp-doc-origin {'), style.indexOf('}', style.indexOf('.kp-doc-origin {')));
+    expect(origin).toMatch(/white-space:\s*nowrap/);
+    expect(origin).toMatch(/flex:\s*none/);
+    expect(origin).toMatch(/font-size:\s*var\(--dcs-font-xs\)/);
   });
 });
 
