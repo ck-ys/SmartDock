@@ -112,8 +112,8 @@ function createCell(identity: ScopeIdentity, scope: ScopeKey) {
   let pulled = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // 老缓存还没迁移时，刷新也不能让局部写入抢先用默认值建行。
-  let needsInitial = !!local && (!pending || !!pending.needsInitial);
+  // 空缓存首读前尚不确定是否缺行。本页可以直接提交新改动，刷新后有了缓存则要先核实。
+  let needsInitial = local ? pending?.needsInitial ?? true : undefined;
   let initial: AgentPrefs | undefined;
   let dirty: Partial<AgentPrefs> = {};
   let failed: Partial<AgentPrefs> = {};
@@ -185,7 +185,7 @@ function createCell(identity: ScopeIdentity, scope: ScopeKey) {
 
   function markPending(edit: PendingKey) {
     clearTimeout(peerTimeout);
-    pending = { ...edit, needsInitial };
+    pending = { ...edit, needsInitial: needsInitial !== false };
     sync.pending = true;
     sync.busy = !edit.failed;
     try {

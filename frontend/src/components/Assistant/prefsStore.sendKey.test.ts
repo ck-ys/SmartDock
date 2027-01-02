@@ -165,6 +165,29 @@ describe('发送键的本机选择与账号同步', () => {
     expect(store.sendKeySync(prefs).pending).toBe(false);
   });
 
+  it.each(['字号先改', '按键先改'])('空缓存首读失败，连改两项并立即刷新，重试不能抢先按默认值建行（%s）', async order => {
+    api.getAssistantUserPref.mockRejectedValueOnce(new Error('offline'));
+    const first = await open();
+    if (order === '字号先改') first.prefs.answerSize = 'large';
+    first.prefs.sendKey = 'ctrl-enter';
+    if (order === '按键先改') first.prefs.motion = 'reduced';
+    vi.clearAllTimers();
+    vi.resetModules();
+    let finish!: (data: unknown) => void;
+    api.getAssistantUserPref.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+    const { prefs, store } = await open();
+    store.sendKeySync(prefs).retry();
+    await tick(900);
+    expect(api.saveAssistantUserPref).not.toHaveBeenCalled();
+    finish({ data: { saved: false } });
+    await tick(900);
+    const other = order === '字号先改' ? { answerSize: 'large' } : { motion: 'reduced' };
+    expect(api.saveAssistantUserPref.mock.calls).toEqual([
+      [expect.objectContaining({ writeMode: 'initial', ...other })], [patch]
+    ]);
+    expect(store.sendKeySync(prefs).pending).toBe(false);
+  });
+
   it('旧缓存首次读取失败，不能先按默认值建行，重试恢复时保留其他选择', async () => {
     const { scopedPrefsKey } = await import('@/utils/scopeContext');
     storage.set(scopedPrefsKey(user, 'personal'), JSON.stringify({ toolsOpen: true, answerSize: 'large' }));
