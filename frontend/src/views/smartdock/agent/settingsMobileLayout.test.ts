@@ -241,7 +241,10 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     // 2026-12-26 活体审查 P2：手机侧栏开搜索后 Esc 关闭，焦点必须还回顶栏「更多 ▾」钮，不丢 BODY
     expect(settings).toMatch(/let searchReturnFocus: HTMLElement \| null = null;/);
     expect(settings).toMatch(/function openSearchFromMobile\(\) \{\s*const returnTo = mobileNavBtnRef\.value;\s*closeMobileNav\(false\);\s*openSearch\(returnTo\);/);
-    expect(settings).toMatch(/function closeSearch\(restoreFocus = true\)[\s\S]{0,300}if \(restoreFocus && target\?\.isConnected\) void nextTick\(\(\) => target\.focus\(\)\)/);
+    const close = settings.slice(settings.indexOf('function closeSearch('), settings.indexOf('function openSearchFromMobile('));
+    expect(close).toContain('if (!restoreFocus) return;');
+    expect(close).toMatch(/nextTick\([\s\S]*if \(target\?\.isConnected\) target\.focus\(\)/);
+    expect(close).toContain('mobileNavBtnRef.value?.focus()');
     expect(settings).toContain("aria-label=\"搜索设置\" @click=\"openSearchFromMobile\"");
     expect(mobile).toMatch(/\.set-mnav-search\s*\{[^}]*min-height:\s*44px/);
     expect(mobile).toMatch(/\.set-mnav-search\s*\{[^}]*display:\s*flex/);

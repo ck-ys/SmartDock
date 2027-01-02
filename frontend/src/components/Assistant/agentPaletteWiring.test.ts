@@ -27,9 +27,28 @@ describe('Q7 左栏搜索行与面板挂载', () => {
     expect(tpl).toContain('{{ paletteKeyLabel }}');
   });
 
+  it('先记按键和点击，草稿确认通过才记回焦起点，迟到的会话不能抢走焦点', () => {
+    const script = scriptOf(workspace);
+    for (const event of ['keydown', 'pointerdown']) {
+      expect(script).toContain(`document.addEventListener('${event}', cancelPaletteFocus, true)`);
+      expect(script).toContain(`document.removeEventListener('${event}', cancelPaletteFocus, true)`);
+    }
+    expect(script).toContain('version !== paletteFocusVersion');
+    expect(script).toMatch(
+      /confirmDraftChange\('switch'\)[\s\S]*?const focusVersion = paletteFocusVersion;[\s\S]*?openingGuard\.commit\(mySeq\);[\s\S]*?if \(opts\.focusChat\) focusPaletteChat\(focusVersion\)/
+    );
+  });
+
+  it('从手机侧栏搜索新任务后，收起侧栏不能把焦点从聊天区抢回历史按钮', () => {
+    const script = scriptOf(workspace);
+    const side = script.slice(script.indexOf('watch(sideOpen')).split('onMounted(')[0];
+    expect(side).toContain('else if (!mainRef.value?.contains(document.activeElement))');
+    expect(side).toContain("document.querySelector<HTMLElement>('.dcs-as-session .side-toggle')?.focus()");
+  });
+
   it('面板只挂在工作台壳上，左栏搜索行 / 面板回传都能打开新任务和会话', () => {
     expect(workspace).toContain('<AgentCommandPalette');
-    expect(workspace).toContain("v-if=\"variant === 'agent'\"");
+    expect(workspace).toContain('v-if="variant === \'agent\'"');
     expect(workspace).toContain('@new-task="onPaletteNewTask"');
     expect(workspace).toContain('@open-conversation="onPaletteOpenConversation"');
     expect(workspace).toContain('paletteOpen.value = true');
@@ -65,7 +84,7 @@ describe('Q7 命令面板', () => {
     expect(palette).toContain('`acp-opt-${activeIndex.value}`');
     expect(palette).toContain(`:id="'acp-opt-' + idx"`);
     expect(palette).toContain(`:id="'acp-opt-' + (activeOffset + i)"`);
-    // 选项不再用可聚焦 button 嵌在 listbox 里：统一由输入框处理键盘，选项只做 role=option
+    // 面板统一处理键盘，当前选项可聚焦，不用 button 的默认回车再触发一次。
     expect(palette).not.toMatch(/<button[^>]*role="option"/);
     expect(palette.match(/role="option"/g)?.length).toBe(2);
     expect(palette).toContain('document.activeElement instanceof HTMLElement');
