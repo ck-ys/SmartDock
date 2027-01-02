@@ -1,8 +1,8 @@
 <template>
-  <div :class="classObj" class="app-wrapper" :style="{ '--current-color': theme }">
-    <div v-if="device === 'mobile' && sidebar.opened" class="drawer-bg" @click="handleClickOutside" />
+  <div ref="rootRef" :class="classObj" class="app-wrapper" :style="{ '--current-color': theme }">
+    <div v-if="isMobileDrawerOpen" class="drawer-bg" @click="handleClickOutside" />
     <side-bar v-if="!sidebarHidden" class="sidebar-container" @set-layout="setLayout" @feedback="openFeedback" />
-    <div :class="{ sidebarHide: sidebarHidden }" class="main-container">
+    <div :class="{ sidebarHide: sidebarHidden }" class="main-container" :inert="isMobileDrawerOpen || undefined">
       <!-- <el-scrollbar>
         <div :class="{ 'fixed-header': fixedHeader }">
           <navbar ref="navbarRef" @setLayout="setLayout" />
@@ -96,10 +96,6 @@ watchEffect(() => {
 const settingRef = ref<InstanceType<typeof Settings>>();
 const feedbackOpen = ref(false);
 const feedbackTab = ref<'submit' | 'mine'>('submit');
-const openFeedback = (tab: 'submit' | 'mine' = 'submit') => {
-  feedbackTab.value = tab;
-  feedbackOpen.value = true;
-};
 
 onMounted(() => {
   const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -110,45 +106,155 @@ onMounted(() => {
   initSSE(import.meta.env.VITE_APP_BASE_API + '/resource/sse');
 });
 
-const handleClickOutside = () => {
+const rootRef = ref<HTMLElement | null>(null);
+const isMobileDrawerOpen = computed(() => device.value === 'mobile' && !sidebarHidden.value && sidebar.value.opened);
+let pendingFocusAfterClose: 'entry' | 'main' | null = null;
+
+const getSidebarEl = (): HTMLElement | null => rootRef.value?.querySelector<HTMLElement>('.sidebar-container') || null;
+const getEntryEl = (): HTMLElement | null => rootRef.value?.querySelector<HTMLElement>('#hamburger-container, .hamburger-container') || null;
+const getMainContentEl = (): HTMLElement | null => rootRef.value?.querySelector<HTMLElement>('.app-main') || null;
+
+const isElementShown = (el: HTMLElement): boolean => {
+  let node: HTMLElement | null = el;
+  while (node && node !== document.body) {
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    node = node.parentElement;
+  }
+  return true;
+};
+
+const getSidebarFocusable = (): HTMLElement[] => {
+  const root = getSidebarEl();
+  if (!root) return [];
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.tabIndex >= 0 && el.getAttribute('aria-hidden') !== 'true' && isElementShown(el));
+};
+
+const focusEntry = () => {
+  getEntryEl()?.focus({ preventScroll: true });
+};
+
+const focusMainContent = () => {
+  const main = getMainContentEl();
+  if (!main) return;
+  if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+  main.focus({ preventScroll: true });
+};
+
+const closeMobileDrawer = (focusTarget: 'entry' | 'main' | null = 'entry') => {
+  if (!isMobileDrawerOpen.value) return;
+  pendingFocusAfterClose = focusTarget;
   useAppStore().closeSideBar({ withoutAnimation: false });
+};
+
+watch(isMobileDrawerOpen, (open, wasOpen) => {
+  if (open) {
+    pendingFocusAfterClose = null;
+    return;
+  }
+  if (!wasOpen) return;
+  const target = pendingFocusAfterClose;
+  pendingFocusAfterClose = null;
+  if (target === 'entry') {
+    nextTick(() => focusEntry());
+  } else if (target === 'main') {
+    nextTick(() => focusMainContent());
+  }
+});
+
+const handleClickOutside = () => {
+  closeMobileDrawer('entry');
 };
 
 // 题2-① 手机抽屉自动关：点菜单跳转后收起抽屉（原来跳转后抽屉还盖着页面，要再点一次黑遮罩）
 const route = useRoute();
 watch(
   () => route.fullPath,
-  () => {
-    if (device.value === 'mobile' && sidebar.value.opened) {
-      useAppStore().closeSideBar({ withoutAnimation: false });
+  (to, from) => {
+    if (to === from) return;
+    if (isMobileDrawerOpen.value) {
+      closeMobileDrawer('main');
     }
   }
 );
 
-// 题2-③ Ctrl+B 开合左栏（桌面）；Esc 关手机抽屉（题2-① 的键盘通道）。
+// 题2-③ Ctrl+B 开合左栏（桌面）；Esc 关手机抽屉并回入口；手机遮罩打开时 Tab 圈在侧栏内。
 // 输入框里不拦 Ctrl+B（不抢系统/输入习惯）；移动端不给 Ctrl+B（抽屉语义与桌面折叠不同）
-onMounted(() => {
-  const onKeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && device.value === 'mobile' && sidebar.value.opened) {
-      useAppStore().closeSideBar({ withoutAnimation: false });
+const onGlobalKeydown = (e: KeyboardEvent) => {
+  if (isMobileDrawerOpen.value && (e.key === 'Tab' || e.key === 'Escape')) {
+    const sidebarRoot = getSidebarEl();
+    // 下拉和确认框会挂到 body，按键交给实际持有焦点的浮层。
+    if (e.defaultPrevented || !sidebarRoot) return;
+    if (e.target instanceof Element && e.target !== document.body && !sidebarRoot.contains(e.target)) {
+      // 账号菜单用 Tab 关闭后，浏览器默认会把焦点送到页面外。
+      if (e.key === 'Tab' && e.target.closest('.sidebar-user-panel-popper')) {
+        e.preventDefault();
+        sidebarRoot.querySelector<HTMLElement>('.sidebar-user__row')?.focus();
+      }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'b' || e.key === 'B') && device.value !== 'mobile') {
-      const target = e.target as HTMLElement | null;
-      // contenteditable="" / plaintext-only 等价可编辑，一并让行
-      if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
-        return;
-      }
-      e.preventDefault();
-      useAppStore().toggleSideBar(false);
+    if (e.key === 'Escape') {
+      closeMobileDrawer('entry');
+      return;
     }
-  };
-  window.addEventListener('keydown', onKeydown);
-  onUnmounted(() => window.removeEventListener('keydown', onKeydown));
+    const items = getSidebarFocusable();
+    if (!items.length) {
+      e.preventDefault();
+      sidebarRoot?.focus({ preventScroll: true });
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    const currentIndex = active ? items.indexOf(active) : -1;
+    let nextIndex: number;
+    if (e.shiftKey) {
+      nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+    } else {
+      nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % items.length;
+    }
+    e.preventDefault();
+    items[nextIndex]?.focus();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'b' || e.key === 'B') && device.value !== 'mobile') {
+    const target = e.target as HTMLElement | null;
+    // contenteditable="" / plaintext-only 等价可编辑，一并让行
+    if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+      return;
+    }
+    e.preventDefault();
+    useAppStore().toggleSideBar(false);
+  }
+};
+
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown);
+});
+onUnmounted(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
+  pendingFocusAfterClose = null;
 });
 
-const setLayout = () => {
+// 先让主区域解除 inert，弹窗关闭后焦点才能回到可见的菜单入口。
+const releaseMobileDrawer = async () => {
+  closeMobileDrawer(null);
+  await nextTick();
+  focusEntry();
+};
+
+const setLayout = async () => {
+  if (isMobileDrawerOpen.value) await releaseMobileDrawer();
   settingRef.value?.openSetting();
+};
+
+const openFeedback = async (tab: 'submit' | 'mine' = 'submit') => {
+  if (isMobileDrawerOpen.value) await releaseMobileDrawer();
+  feedbackTab.value = tab;
+  feedbackOpen.value = true;
 };
 </script>
 

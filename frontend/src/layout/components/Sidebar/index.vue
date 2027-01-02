@@ -1,5 +1,13 @@
 <template>
-  <div :class="{ 'has-logo': showLogo }" :style="{ backgroundColor: bgColor }">
+  <div
+    ref="sidebarRootRef"
+    :class="{ 'has-logo': showLogo }"
+    :style="{ backgroundColor: bgColor }"
+    :inert="(appStore.device === 'mobile' && isCollapse) || undefined"
+    role="navigation"
+    aria-label="侧栏菜单"
+    tabindex="-1"
+  >
     <brand-row v-if="showLogo" :collapse="isCollapse" />
     <el-scrollbar :class="sideTheme" wrap-class="scrollbar-wrapper">
       <transition :enter-active-class="proxy?.animate.menuSearchAnimate.enter" mode="out-in">
@@ -38,6 +46,7 @@ import { getSidebarRoutersForUser } from './memberNav';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const emit = defineEmits<{ 'set-layout': []; feedback: [] }>();
+const sidebarRootRef = ref<HTMLElement | null>(null);
 
 const route = useRoute();
 const appStore = useAppStore();
@@ -71,8 +80,9 @@ let openChainTimer: ReturnType<typeof setTimeout> | undefined;
 
 const scrollActiveIntoView = () => {
   nextTick(() => {
-    const root = document.querySelector('.sidebar-container') || document.body;
-    const active = root.querySelector('.el-menu-item.is-active') as HTMLElement | null;
+    // 手机抽屉按键盘焦点滚动，延迟展开当前路由时不能把焦点滚出视口。
+    if (appStore.device === 'mobile') return;
+    const active = sidebarRootRef.value?.querySelector<HTMLElement>('.el-menu-item.is-active');
     active?.scrollIntoView?.({ block: 'nearest' });
   });
 };
@@ -112,6 +122,35 @@ const closeActiveChain = () => {
   });
 };
 
+const getSidebarRoot = (): HTMLElement | null => sidebarRootRef.value || document.querySelector<HTMLElement>('.sidebar-container');
+
+const isElementShown = (el: HTMLElement): boolean => {
+  let node: HTMLElement | null = el;
+  while (node && node !== document.body) {
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    node = node.parentElement;
+  }
+  return true;
+};
+
+const isMobileMenuOpen = computed(() => appStore.device === 'mobile' && appStore.sidebar.opened);
+
+const focusInitialMenuTarget = () => {
+  const root = sidebarRootRef.value;
+  if (!root || !isMobileMenuOpen.value) return;
+  const first = (selector: string) => Array.from(root.querySelectorAll<HTMLElement>(selector)).find(isElementShown);
+  const target = first('.el-sub-menu__title') ?? first('.el-menu a[href]') ?? root;
+  target.focus();
+};
+
+// 空菜单到达或当前项被移除时补焦点，不打断已经接管按键的弹窗。
+const recoverFocusAfterMenuChange = () => {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === sidebarRootRef.value) focusInitialMenuTarget();
+};
+
 // 键盘可达：EP 的 .el-sub-menu__title 默认无 tabindex；补齐 tabindex=0 与 Enter/Space 展开收起
 const onSidebarKeydown = (e: KeyboardEvent) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -123,34 +162,51 @@ const onSidebarKeydown = (e: KeyboardEvent) => {
 };
 
 const enhanceSubMenuTitles = () => {
-  const root = document.querySelector('.sidebar-container');
-  root?.querySelectorAll('.el-sub-menu__title').forEach((el) => {
-    if (el.getAttribute('tabindex') !== '0') el.setAttribute('tabindex', '0');
-  });
+  getSidebarRoot()
+    ?.querySelectorAll('.el-sub-menu__title')
+    .forEach((el) => {
+      if (el.getAttribute('tabindex') !== '0') el.setAttribute('tabindex', '0');
+    });
 };
 
 const onSidebarClickOrChange = () => {
   nextTick(enhanceSubMenuTitles);
 };
 
+let menuRootEl: HTMLElement | null = null;
+
 onMounted(() => {
-  document.querySelector('.sidebar-container')?.addEventListener('keydown', onSidebarKeydown, true);
-  document.querySelector('.sidebar-container')?.addEventListener('click', onSidebarClickOrChange);
+  menuRootEl = getSidebarRoot();
+  menuRootEl?.addEventListener('keydown', onSidebarKeydown, true);
+  menuRootEl?.addEventListener('click', onSidebarClickOrChange);
   openActiveChain();
   enhanceSubMenuTitles();
 });
 onUnmounted(() => {
   clearTimeout(openChainTimer);
-  document.querySelector('.sidebar-container')?.removeEventListener('keydown', onSidebarKeydown, true);
-  document.querySelector('.sidebar-container')?.removeEventListener('click', onSidebarClickOrChange);
+  menuRootEl?.removeEventListener('keydown', onSidebarKeydown, true);
+  menuRootEl?.removeEventListener('click', onSidebarClickOrChange);
+  menuRootEl = null;
 });
 watch(isCollapse, (collapsed) => {
   if (collapsed) closeActiveChain();
   else openActiveChain();
+  if (!collapsed) nextTick(enhanceSubMenuTitles);
 });
 watch(activeMenu, () => openActiveChain());
 watch(sidebarRouters, () => {
   openActiveChain();
-  nextTick(enhanceSubMenuTitles);
+  nextTick(() => {
+    enhanceSubMenuTitles();
+    recoverFocusAfterMenuChange();
+  });
+});
+watch(isMobileMenuOpen, (open) => {
+  if (!open) return;
+  nextTick(() => {
+    if (!isMobileMenuOpen.value) return;
+    enhanceSubMenuTitles();
+    focusInitialMenuTarget();
+  });
 });
 </script>
