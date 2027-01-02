@@ -170,33 +170,44 @@
               <template #header>
                 <div class="panel-head">
                   <span>{{ block.title }}</span>
-                  <span class="muted">{{ block.hint }} · 点击行下钻使用明细</span>
+                  <span class="muted">
+                    {{ block.hint }}<template v-if="breakdownRows(block.type).length"> · 点击行下钻使用明细</template>
+                  </span>
                 </div>
               </template>
-              <el-table class="ui-table drill-table" :data="breakdownRows(block.type)" :show-header="true" @row-click="(row: AnalyticsBreakdownRow) => drillToSessions(block.type, row)">
-                <el-table-column prop="label" :label="block.label" min-width="140" show-overflow-tooltip />
-                <el-table-column prop="events" label="次数" width="76" align="right" />
-                <el-table-column prop="uv" label="人数" width="76" align="right" />
-                <el-table-column prop="visits" label="会话" width="76" align="right" />
-                <el-table-column label="占比" width="130">
-                  <template #default="{ row }">
-                    <div class="share-cell">
-                      <el-progress :percentage="clamp(Number(row.share))" :show-text="false" :stroke-width="6" />
-                      <span class="share-text">{{ formatPercent(row.share) }}</span>
-                    </div>
+              <div v-if="breakdownView(block.type).state === 'unknown-only'" class="breakdown-unknown-state">
+                <p v-for="(u, ui) in breakdownView(block.type).unknown" :key="`unk-only-${block.type}-${ui}`" class="breakdown-unknown-count">
+                  <strong>{{ formatNumber(u.events) }} 次事件 · {{ formatNumber(u.uv) }} 人</strong>
+                </p>
+                <p class="muted small breakdown-unknown-reason">{{ breakdownView(block.type).reason }}</p>
+              </div>
+              <div v-else-if="breakdownView(block.type).state === 'loading' || breakdownView(block.type).state === 'error'" class="breakdown-state-placeholder" aria-hidden="true"></div>
+              <template v-else>
+                <el-table class="ui-table drill-table" :data="breakdownRows(block.type)" :show-header="true" @row-click="(row: AnalyticsBreakdownRow) => drillToSessions(block.type, row)">
+                  <el-table-column prop="label" :label="block.label" min-width="140" show-overflow-tooltip />
+                  <el-table-column prop="events" label="次数" width="76" align="right" />
+                  <el-table-column prop="uv" label="人数" width="76" align="right" />
+                  <el-table-column prop="visits" label="会话" width="76" align="right" />
+                  <el-table-column label="占比" width="130">
+                    <template #default="{ row }">
+                      <div class="share-cell">
+                        <el-progress :percentage="clamp(Number(row.share))" :show-text="false" :stroke-width="6" />
+                        <span class="share-text">{{ formatPercent(row.share) }}</span>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty :image-size="50" description="暂无数据">
+                      <el-button type="primary" link @click="tab = 'collect'">去导入数据</el-button>
+                    </el-empty>
                   </template>
-                </el-table-column>
-                <template #empty>
-                  <el-empty :image-size="50" description="暂无数据">
-                    <el-button type="primary" link @click="tab = 'collect'">去导入数据</el-button>
-                  </el-empty>
-                </template>
-              </el-table>
-              <p v-if="breakdownUnknown(block.type).length" class="muted small breakdown-unknown">
-                <span v-for="(u, ui) in breakdownUnknown(block.type)" :key="`unk-${block.type}-${ui}`">
-                  {{ u.label }}：{{ formatNumber(u.events) }} 次事件 · {{ formatNumber(u.uv) }} 人
-                </span>
-              </p>
+                </el-table>
+                <p v-if="breakdownUnknown(block.type).length" class="muted small breakdown-unknown">
+                  <span v-for="(u, ui) in breakdownUnknown(block.type)" :key="`unk-${block.type}-${ui}`">
+                    {{ u.label }}：{{ formatNumber(u.events) }} 次事件 · {{ formatNumber(u.uv) }} 人
+                  </span>
+                </p>
+              </template>
             </el-card>
           </el-col>
         </el-row>
@@ -880,7 +891,7 @@ import { useSourceOptions, useSourceEmpty, autoPickSource, SOURCE_LABELS } from 
 import { checkPermi } from '@/utils/permission';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { analyticsBrowserLabel, analyticsDeviceLabel, analyticsEventLabel } from '@/utils/domainLabels';
-import { analyticsBreakdownLabel, splitAnalyticsBreakdown } from './profileView';
+import { analyticsBreakdownLabel, splitAnalyticsBreakdown, summarizeAnalyticsBreakdown } from './profileView';
 const { list: sourceOpts, ensureSources } = useSourceOptions('event');
 const eventEmpty = useSourceEmpty('event');
 const noRealSource = computed(() => eventEmpty.value);
@@ -978,6 +989,11 @@ const sourceText = (source?: string | null) => {
 /** 终端 / 浏览器分布：已知项展示在表格，未识别项拆出单独说明（不再出现 (未知) 100%） */
 const breakdownRows = (type: string) => splitAnalyticsBreakdown(type, breakdowns[type] || []).known;
 const breakdownUnknown = (type: string) => splitAnalyticsBreakdown(type, breakdowns[type] || []).unknown;
+const breakdownView = (type: string) =>
+  summarizeAnalyticsBreakdown(type, breakdowns[type] || [], {
+    loading: breakdownLoading.value,
+    failed: !!loadErrors.breakdowns
+  });
 const funnelGroupLabel = (label?: string | null) => {
   if (funnelBreakdown.value === 'device') return analyticsDeviceLabel(label);
   if (funnelBreakdown.value === 'browser') return analyticsBrowserLabel(label);
@@ -2154,6 +2170,24 @@ onActivated(async () => {
 }
 .breakdown-row .panel-card {
   width: 100%;
+}
+.breakdown-unknown-state {
+  padding: 2px 2px 4px;
+}
+.breakdown-unknown-count {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.breakdown-unknown-count strong {
+  font-weight: 600;
+}
+.breakdown-unknown-reason {
+  margin: 0;
+  line-height: 1.6;
+}
+.breakdown-state-placeholder {
+  min-height: 72px;
 }
 .share-cell {
   display: flex;

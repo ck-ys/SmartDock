@@ -188,6 +188,28 @@ describe('Q4.15 / Q5.4 数据分析', () => {
     expect(tpl).not.toContain('sessionDetail.session.deviceType ||');
     expect(tpl).not.toContain('sessionDetail.session.browser ||');
   });
+
+  it('Q4-1 纯未知按原行显示各自次数人数不求和，收起空表/导入/点行提示，混合保留真行，加载与失败不冒充零条', () => {
+    expect(src).toContain('summarizeAnalyticsBreakdown');
+    const start = tpl.indexOf("breakdownView(block.type).state === 'unknown-only'");
+    const end = tpl.indexOf('<div v-else-if=', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const unknownOnly = tpl.slice(start, end);
+    expect(unknownOnly).toContain('v-for="(u, ui) in breakdownView(block.type).unknown"');
+    expect(unknownOnly).toContain('{{ formatNumber(u.events) }} 次事件 · {{ formatNumber(u.uv) }} 人');
+    expect(unknownOnly).toContain('breakdownView(block.type).reason');
+    expect(unknownOnly).not.toContain('unknownEvents');
+    expect(unknownOnly).not.toContain('unknownUv');
+    expect(src).not.toContain('unknownEvents');
+    expect(src).not.toContain('unknownUv');
+    const view = read('profileView.ts');
+    expect(view).not.toContain('unknownEvents');
+    expect(view).not.toContain('unknownUv');
+    expect(view).not.toContain('split.unknown.reduce');
+    expect(tpl).toContain("breakdownView(block.type).state === 'loading' || breakdownView(block.type).state === 'error'");
+    expect(tpl).toContain('v-if="breakdownRows(block.type).length"');
+  });
 });
 
 describe('Q4.16 画像详情', () => {
