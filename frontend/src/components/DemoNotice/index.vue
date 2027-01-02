@@ -6,7 +6,7 @@
       <span class="demo-notice__tx" :title="DEMO_NOTICE_TEXT">{{ DEMO_NOTICE_TEXT }}</span>
       <el-popover placement="bottom-end" :width="320" trigger="click" popper-class="demo-notice-popper" @show="rulesOpen = true" @hide="rulesOpen = false">
         <template #reference>
-          <button type="button" class="demo-notice__link" aria-haspopup="dialog" :aria-expanded="rulesOpen">查看演示规则 →</button>
+          <button type="button" class="demo-notice__link" aria-haspopup="dialog" :aria-expanded="rulesOpen">演示规则</button>
         </template>
         <div class="demo-rules">
           <p v-for="rule in DEMO_RULES" :key="rule.lead"><b>{{ rule.lead }}</b>{{ rule.text }}</p>
@@ -22,10 +22,11 @@
  * 演示环境提示条（演示模式板 Q7-1，2026-12-24 回执）。
  *
  * 只在演示账号登录时出现（按账号判断，不按租户）：一眼知道「这是演示、数据会复原」，不弹窗、不挡操作；
- * 点「查看演示规则」出一个小浮层说明能做什么 / 不能做什么。
+ * 点「演示规则」出一个小浮层说明能做什么 / 不能做什么。
  * 两个产品各挂一条（智能体工作台顶部、旧后台内容区顶上），与「默认密码」「计费已关闭」提示条同一套机制：
  * 组件自己判显隐（shouldShowDemoNotice，纯函数），工作台壳用同一个判断扣高度。
  * 样式只用 Element 令牌，两边都跟主题；文案不带具体额度数字（额度可配，写死会和实际对不上）。
+ * 第二批 Q8-1（2027-01-01）：36px 单行直接写「每天 04:00 复原」，手机档也保留时间，只收掉分隔点。
  */
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -116,11 +117,14 @@ async function handleExitDemo() {
   background: transparent;
   color: var(--el-color-primary);
   font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
   cursor: pointer;
 
   &:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    text-decoration-thickness: 2px;
   }
   &:focus-visible {
     outline: 2px solid var(--el-color-primary);
@@ -159,11 +163,12 @@ async function handleExitDemo() {
   }
 }
 @media (max-width: 600px) {
-  /* 手机档（Q5-1）：收掉中间「数据每天 04:00 自动复原」（查看演示规则浮层里仍有），保住细条不换行不重叠 */
+  /* 手机档（Q8-1）：单行也保留「每天 04:00 复原」，只收掉分隔点；字号收一档给时间与规则/退出留位置 */
   .demo-notice {
-    grid-template-columns: auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 4px;
     padding: 0 8px;
+    font-size: 12px;
   }
   .demo-notice__center {
     grid-column: 1;
@@ -172,14 +177,43 @@ async function handleExitDemo() {
   }
   .demo-notice__exit {
     grid-column: 2;
-    margin-left: 4px;
+    padding: 0 8px;
   }
-  .demo-notice__tx,
   .demo-notice__sep {
     display: none;
   }
   .demo-notice__link {
-    padding: 0 4px;
+    padding: 0 2px;
+  }
+}
+@media (max-width: 380px) {
+  /* 更窄档（Q8-1）：收紧间距，放大字号样本下时间、规则和退出仍不被裁切且可分开点中 */
+  .demo-notice {
+    column-gap: 3px;
+    padding: 0 6px;
+  }
+  .demo-notice__center {
+    gap: 4px;
+  }
+  .demo-notice__link {
+    padding: 0;
+  }
+  .demo-notice__exit {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 359px) {
+  /* 320 宽放大到 16px 时节省边距，保留完整时间与两个独立入口。 */
+  .demo-notice {
+    padding-inline: 3px;
+    letter-spacing: min(0px, calc(3px - 0.25em));
+  }
+  .demo-notice__tag {
+    gap: 3px;
+  }
+  .demo-notice__exit {
+    padding-inline: 2px;
+    letter-spacing: inherit;
   }
 }
 </style>
