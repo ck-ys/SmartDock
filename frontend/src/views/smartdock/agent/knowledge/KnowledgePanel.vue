@@ -286,7 +286,7 @@
                           v-if="row.status === 'FAILED' && row.retryable"
                           type="button"
                           class="kp-doc-retry"
-                          :disabled="busyDocIds.includes(String(row.id))"
+                          :disabled="isDocBusy(row)"
                           @click="onRetry(row)"
                         >
                           重试
@@ -294,7 +294,7 @@
                         <button
                           type="button"
                           class="kp-doc-del"
-                          :disabled="busyDocIds.includes(String(row.id))"
+                          :disabled="isDocBusy(row)"
                           @click="onDelete(row)"
                         >
                           删除
@@ -567,6 +567,9 @@ const testResult = ref<KbTestResultVo | null>(null);
 const testedFingerprint = ref<string | null>(null);
 const localTestAt = ref<string | null>(null);
 const saveError = ref('');
+const testStale = ref(false);
+let applyingForm = false;
+let testRunSeq = 0;
 
 // 保存失败后用户只要改了连接输入，旧失败提示就不该继续占着单状态条
 watch(
@@ -594,9 +597,15 @@ const docsCounts = ref<Record<string, number | null>>({});
 const docsLoading = ref(false);
 const docsError = ref('');
 const busyDocIds = ref<string[]>([]);
+const sessionEpoch = ref(0);
+let saveSeq = 0;
+let docRevision = 0;
+const pendingDocFailures = new Map<string, string[]>();
 
 interface LocalUpload {
   key: string;
+  kbId: string;
+  session: number;
   fileName: string;
   progress: number;
 }
@@ -627,6 +636,41 @@ const switchHint = computed(() => providerSwitchHint(providers.value));
 const dirty = computed(() => connectionDirtyState(conn.value, form, form.allowedKbIds));
 const currentFingerprint = computed(() => connectionFingerprint(form));
 const hasUnsaved = computed(() => hasAnyDirty(dirty.value));
+const effectiveDirty = computed(() => ({
+  formDirty: dirty.value.formDirty,
+  testInvalidated: dirty.value.testInvalidated || testStale.value,
+  allowedDirty: dirty.value.allowedDirty
+}));
+
+function clearTestResult(): void {
+  testResult.value = null;
+  testedFingerprint.value = null;
+  localTestAt.value = null;
+}
+
+function invalidateTestResult(): void {
+  clearTestResult();
+  testStale.value = true;
+  saveError.value = '';
+}
+
+function resetTestAttempt(): void {
+  testRunSeq += 1;
+  testing.value = false;
+  clearTestResult();
+  testStale.value = false;
+  saveError.value = '';
+}
+
+// 连接参数一改就作废旧测试结果；连接名称不在指纹里，改名不作废
+watch(
+  currentFingerprint,
+  () => {
+    if (applyingForm) return;
+    invalidateTestResult();
+  },
+  { flush: 'sync' }
+);
 
 const uiStatus = computed<KbConnectionUiStatus>(() =>
   resolveConnectionUiStatus({
@@ -637,13 +681,14 @@ const uiStatus = computed<KbConnectionUiStatus>(() =>
     testResult: testResult.value,
     testedFingerprint: testedFingerprint.value,
     currentFingerprint: currentFingerprint.value,
-    dirty: dirty.value
+    dirty: effectiveDirty.value,
+    testStale: testStale.value
   })
 );
 const statusBanner = computed(() =>
   connectionBannerView({
     status: uiStatus.value,
-    dirty: dirty.value,
+    dirty: effectiveDirty.value,
     creating: creating.value,
     providerName: conn.value?.providerDisplayName || providerName.value,
     testResult: testResult.value,
@@ -664,7 +709,7 @@ const showConnectionForm = computed(() => canWrite.value && (creating.value || c
 const foldedConnectionSummary = computed(() => {
   if (!conn.value) return '';
   const badgeText = connectionBadge(uiStatus.value).text;
-  const time = formatTestTime(localTestAt.value ?? conn.value.lastTestAt);
+  const time = effectiveDirty.value.testInvalidated ? '' : formatTestTime(localTestAt.value ?? conn.value.lastTestAt);
   const parts = [conn.value.providerDisplayName || providerName.value, 'HTTP API', badgeText];
   if (time) parts.push(`最后检查 ${time}`);
   return parts.join(' · ');
@@ -680,6 +725,7 @@ const memberDocSummary = computed(() => {
   return s.total !== null ? `${s.total} 份（${s.detail}）` : s.detail || '—';
 });
 
+// 同页始终一次只上传一份，切库只隐藏进度，不提前释放上传按钮。
 const uploading = computed(() => uploads.value.length > 0);
 
 interface DocRow {
@@ -696,18 +742,20 @@ interface DocRow {
 }
 
 const docRows = computed<DocRow[]>(() => {
-  const local: DocRow[] = uploads.value.map((u) => ({
-    key: `u-${u.key}`,
-    id: u.key,
-    fileName: u.fileName,
-    status: 'UPLOADING',
-    statusText: `上传中 ${u.progress}%`,
-    tone: 'info',
-    errorMessage: null,
-    externalDocId: null,
-    retryable: false,
-    local: true
-  }));
+  const local: DocRow[] = uploads.value
+    .filter((u) => u.session === sessionEpoch.value && u.kbId === currentKbId.value)
+    .map((u) => ({
+      key: `u-${u.key}`,
+      id: u.key,
+      fileName: u.fileName,
+      status: 'UPLOADING',
+      statusText: `上传中 ${u.progress}%`,
+      tone: 'info',
+      errorMessage: null,
+      externalDocId: null,
+      retryable: false,
+      local: true
+    }));
   const remote: DocRow[] = docs.value.map((d) => ({
     key: `d-${d.id}`,
     id: d.id,
@@ -784,21 +832,53 @@ function nowStamp(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+function resetSessionAsyncState(): void {
+  sessionEpoch.value++;
+  saveSeq++;
+  saving.value = false;
+  uploads.value = [];
+  pendingDocFailures.clear();
+  busyDocIds.value = [];
+  resetTestAttempt();
+}
+
+function isSessionCurrent(session: number): boolean {
+  return !disposed && session === sessionEpoch.value && canWrite.value;
+}
+
+function docBusyKey(kbId: string, id: string): string {
+  return `${kbId}:${id}`;
+}
+
+function isDocBusy(row: DocRow): boolean {
+  if (row.id === null || row.id === undefined) return false;
+  return busyDocIds.value.includes(docBusyKey(currentKbId.value, String(row.id)));
+}
+
+function reportDocFailure(kbId: string, message: string): void {
+  if (currentKbId.value === kbId) ElMessage.error(message);
+  else pendingDocFailures.set(kbId, [...(pendingDocFailures.get(kbId) ?? []), message]);
+}
+
 function applyConnToForm(c: KbConnectionVo | null, keepTest = false): void {
-  form.displayName = c?.displayName ?? '';
-  form.baseUrl = c?.baseUrl ?? '';
-  form.workspaceRef = c?.workspaceRef ?? '';
-  form.apiKey = '';
-  form.allowPrivateNetwork = c?.allowPrivateNetwork === true;
-  form.allowedKbIds = c ? [...c.allowedKbIds] : [];
-  form.provider = c?.provider || firstAvailableType();
-  providerType.value = form.provider;
+  applyingForm = true;
+  try {
+    form.displayName = c?.displayName ?? '';
+    form.baseUrl = c?.baseUrl ?? '';
+    form.workspaceRef = c?.workspaceRef ?? '';
+    form.apiKey = '';
+    form.allowPrivateNetwork = c?.allowPrivateNetwork === true;
+    form.allowedKbIds = c ? [...c.allowedKbIds] : [];
+    form.provider = c?.provider || firstAvailableType();
+    providerType.value = form.provider;
+  } finally {
+    applyingForm = false;
+  }
   showKey.value = false;
   if (!keepTest) {
-    testResult.value = null;
-    testedFingerprint.value = null;
-    localTestAt.value = null;
-    saveError.value = '';
+    resetTestAttempt();
+  } else {
+    testStale.value = false;
   }
 }
 
@@ -807,6 +887,7 @@ async function reload(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   stopPoll();
+  resetSessionAsyncState();
   try {
     const [providerList, connection] = await Promise.all([
       listKbProviders().catch(() => [] as KbProviderVo[]),
@@ -884,6 +965,7 @@ function syncCurrentKb(forceLoad: boolean): void {
     docsLoading.value = false;
     return;
   }
+  if (changed) showPendingDocFailures(next);
   if (changed || forceLoad) void loadDocuments(next);
 }
 
@@ -897,16 +979,20 @@ async function loadDocuments(kbId?: string): Promise<void> {
     return;
   }
   const seq = ++docSeq;
+  const revision = docRevision;
   docsLoading.value = true;
   docsError.value = '';
   stopPoll();
   try {
     const list = await listKbDocuments(id);
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
+    // 切回本库后，较早的读取可能漏掉刚完成的上传或重试。
+    if (revision !== docRevision) return void loadDocuments(id);
     docs.value = list;
     schedulePoll();
   } catch (e) {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
+    if (revision !== docRevision) return void loadDocuments(id);
     docsError.value = kbErrorMessage(e, '文档列表读取失败，请稍后重试');
   } finally {
     if (!disposed && seq === docSeq && conn.value === c) docsLoading.value = false;
@@ -954,15 +1040,19 @@ async function refreshDocs(): Promise<void> {
   const c = conn.value;
   const id = currentKbId.value;
   if (!c || !id) return;
-  const seq = docSeq;
+  if (docsLoading.value) return;
+  const seq = ++docSeq;
+  const revision = docRevision;
   try {
     const list = await listKbDocuments(id);
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
+    if (revision !== docRevision) return void refreshDocs();
     docs.value = list;
     if (!canWrite.value) docsCounts.value = { ...docsCounts.value, [id]: list.length };
     schedulePoll();
   } catch {
     if (disposed || seq !== docSeq || conn.value !== c || currentKbId.value !== id) return;
+    if (revision !== docRevision) return;
     // 静默刷新失败就停表，不反复打扰；下次进入或手动重试会重新拉取
     stopPoll();
   }
@@ -1026,7 +1116,13 @@ function selectKb(id: string): void {
   currentKbId.value = id;
   docs.value = [];
   docsError.value = '';
+  showPendingDocFailures(id);
   void loadDocuments(id);
+}
+
+function showPendingDocFailures(id: string): void {
+  for (const message of pendingDocFailures.get(id) ?? []) ElMessage.error(message);
+  pendingDocFailures.delete(id);
 }
 
 function focusKey(): void {
@@ -1083,10 +1179,15 @@ async function runTest(allowPrivateOverride: boolean): Promise<void> {
     ElMessage.error(invalid);
     return;
   }
+  const requestId = ++testRunSeq;
+  const session = sessionEpoch.value;
+  const c = conn.value;
+  const requestFp = connectionFingerprint(form);
   testing.value = true;
-  testResult.value = null;
-  testedFingerprint.value = null;
+  clearTestResult();
   saveError.value = '';
+  testStale.value = false;
+  const stillCurrent = (): boolean => !disposed && requestId === testRunSeq && session === sessionEpoch.value && conn.value === c && canWrite.value;
   try {
     const res = await testKbConnection({
       provider: providerType.value,
@@ -1095,28 +1196,34 @@ async function runTest(allowPrivateOverride: boolean): Promise<void> {
       apiKey: form.apiKey,
       allowPrivateNetwork: form.allowPrivateNetwork || allowPrivateOverride
     });
+    if (!stillCurrent()) return;
+    if (testStale.value || connectionFingerprint(form) !== requestFp) return;
     testResult.value = res;
-    testedFingerprint.value = connectionFingerprint(form);
+    testedFingerprint.value = requestFp;
     localTestAt.value = nowStamp();
   } catch (e) {
+    if (!stillCurrent()) return;
     if (isPrivateNetworkConfirmRequired(e) && !allowPrivateOverride) {
+      if (testStale.value || connectionFingerprint(form) !== requestFp) return;
       testing.value = false;
       const ok = await confirmPrivateNetwork();
-      if (ok) {
-        form.allowPrivateNetwork = true;
-        await runTest(true);
-      }
+      if (!stillCurrent()) return;
+      if (!ok) return;
+      if (testStale.value || connectionFingerprint(form) !== requestFp) return;
+      form.allowPrivateNetwork = true;
+      await runTest(true);
       return;
     }
+    if (testStale.value || connectionFingerprint(form) !== requestFp) return;
     testResult.value = {
       status: 'FAILED',
       message: kbErrorMessage(e, '测试连接失败，请稍后重试'),
       durationMs: null
     };
-    testedFingerprint.value = connectionFingerprint(form);
+    testedFingerprint.value = requestFp;
     localTestAt.value = nowStamp();
   } finally {
-    testing.value = false;
+    if (requestId === testRunSeq) testing.value = false;
   }
 }
 
@@ -1128,7 +1235,11 @@ async function onSave(allowPrivateOverride = false): Promise<void> {
     return;
   }
   const fp = connectionFingerprint(form);
-  if (!allowPrivateOverride && saveNeedsConfirm(conn.value, form, testResult.value, testedFingerprint.value, fp)) {
+  const seq = ++saveSeq;
+  const session = sessionEpoch.value;
+  const current = () => seq === saveSeq && isSessionCurrent(session);
+  const changed = dirty.value.testInvalidated;
+  if (!allowPrivateOverride && (testStale.value || saveNeedsConfirm(conn.value, form, testResult.value, testedFingerprint.value, fp))) {
     try {
       await ElMessageBox.confirm(
         '这次修改还没有测试通过，保存后状态会显示「未测试」。建议先点「测试连接」，测试通过再保存。',
@@ -1139,6 +1250,7 @@ async function onSave(allowPrivateOverride = false): Promise<void> {
       return;
     }
   }
+  if (!current() || fp !== currentFingerprint.value) return;
   saving.value = true;
   saveError.value = '';
   const wasFormOpen = creating.value || connExpanded.value;
@@ -1147,14 +1259,38 @@ async function onSave(allowPrivateOverride = false): Promise<void> {
       ? testResult.value.testTicket ?? null
       : null;
   try {
-    let saved = await saveKbConnection(connectionInput(allowPrivateOverride, ticket));
+    const input = connectionInput(allowPrivateOverride, ticket);
+    let saved = await saveKbConnection(input);
+    if (!current()) return;
     if (!saved) saved = await getKbConnection();
+    if (!current()) return;
     if (!saved) throw new Error('保存后读取连接失败');
     const wasTestedConnected = testResult.value?.status === 'CONNECTED' && testedFingerprint.value === fp;
+    // 换凭据需要重测，但同一连接、同一工作空间的文档操作仍归原库。
+    const previous = conn.value;
+    if (
+      !previous ||
+      saved.id !== previous.id ||
+      saved.provider !== previous.provider ||
+      saved.baseUrl !== previous.baseUrl ||
+      saved.workspaceRef !== previous.workspaceRef
+    ) {
+      sessionEpoch.value++;
+      pendingDocFailures.clear();
+      busyDocIds.value = [];
+    }
+    const keepInvalidated = testStale.value && !changed;
     conn.value = saved;
     creating.value = false;
     connExpanded.value = wasFormOpen;
-    applyConnToForm(saved, true);
+    if (fp === currentFingerprint.value) {
+      applyConnToForm(saved, true);
+      testStale.value = keepInvalidated;
+    } else {
+      // 旧保存只更新已保存的连接，不覆盖等待期间新输入的参数。
+      if (form.apiKey === input.apiKey) form.apiKey = '';
+      invalidateTestResult();
+    }
     if (saved.lastTestStatus === 'CONNECTED' && wasTestedConnected) {
       testedFingerprint.value = connectionFingerprint(form);
     } else {
@@ -1166,10 +1302,11 @@ async function onSave(allowPrivateOverride = false): Promise<void> {
     ElMessage.success('已保存');
     await loadKbs();
   } catch (e) {
+    if (!current()) return;
     if (isPrivateNetworkConfirmRequired(e) && !allowPrivateOverride) {
       saving.value = false;
       const ok = await confirmPrivateNetwork();
-      if (ok) {
+      if (ok && current() && fp === currentFingerprint.value) {
         form.allowPrivateNetwork = true;
         await onSave(true);
       }
@@ -1179,7 +1316,7 @@ async function onSave(allowPrivateOverride = false): Promise<void> {
     saveError.value = msg;
     ElMessage.error(msg);
   } finally {
-    saving.value = false;
+    if (seq === saveSeq) saving.value = false;
   }
 }
 
@@ -1201,23 +1338,32 @@ async function handleFile(file: File): Promise<void> {
     ElMessage.error('请先选择一个知识库再上传文档');
     return;
   }
-  const local: LocalUpload = { key: String(++uploadSeq), fileName: file.name, progress: 0 };
+  const session = sessionEpoch.value;
+  const local: LocalUpload = { key: String(++uploadSeq), kbId, session, fileName: file.name, progress: 0 };
   uploads.value = [...uploads.value, local];
+  const removeLocal = () => {
+    uploads.value = uploads.value.filter((u) => u.key !== local.key);
+  };
   try {
     const doc = await uploadKbDocument(kbId, file, (percent) => {
-      const hit = uploads.value.find((u) => u.key === local.key);
+      const hit = uploads.value.find((u) => u.key === local.key && u.session === session);
       if (hit) hit.progress = Math.max(0, Math.min(100, Math.round(percent)));
     });
-    uploads.value = uploads.value.filter((u) => u.key !== local.key);
-    if (doc) {
-      if (!doc.kbId || doc.kbId === kbId) docs.value = mergeUploadedDocument(docs.value, doc);
-      schedulePoll();
-    } else {
-      void refreshDocs();
+    removeLocal();
+    if (!isSessionCurrent(session)) return;
+    if (currentKbId.value === kbId) {
+      docRevision++;
+      if (doc) {
+        if (!doc.kbId || doc.kbId === kbId) docs.value = mergeUploadedDocument(docs.value, doc);
+        schedulePoll();
+      } else {
+        void refreshDocs();
+      }
     }
   } catch (e) {
-    uploads.value = uploads.value.filter((u) => u.key !== local.key);
-    ElMessage.error(kbUploadErrorMessage(e));
+    removeLocal();
+    if (!isSessionCurrent(session)) return;
+    reportDocFailure(kbId, kbUploadErrorMessage(e));
   }
 }
 
@@ -1240,28 +1386,37 @@ function onDrop(e: DragEvent): void {
 
 async function onRetry(row: DocRow): Promise<void> {
   const idKey = String(row.id);
-  if (!canWrite.value || row.local || busyDocIds.value.includes(idKey)) return;
-  busyDocIds.value = [...busyDocIds.value, idKey];
+  const kbId = currentKbId.value;
+  const busyKey = docBusyKey(kbId, idKey);
+  if (!canWrite.value || row.local || busyDocIds.value.includes(busyKey)) return;
+  const session = sessionEpoch.value;
+  busyDocIds.value = [...busyDocIds.value, busyKey];
   try {
     const doc = await retryKbDocument(row.id);
-    if (doc) {
-      docs.value = mergeUploadedDocument(docs.value, doc);
-    } else {
-      docs.value = docs.value.map((d) =>
-        String(d.id) === idKey ? { ...d, uploadStatus: 'PARSING' as KbDocumentStatus, errorMessage: null } : d
-      );
+    if (!isSessionCurrent(session)) return;
+    if (currentKbId.value === kbId) {
+      docRevision++;
+      if (doc) {
+        if (!doc.kbId || doc.kbId === kbId) docs.value = mergeUploadedDocument(docs.value, doc);
+      } else {
+        docs.value = docs.value.map((d) => (String(d.id) === idKey ? { ...d, uploadStatus: 'PARSING' as KbDocumentStatus, errorMessage: null } : d));
+      }
+      schedulePoll();
     }
-    schedulePoll();
   } catch (e) {
-    ElMessage.error(kbErrorMessage(e, '重试失败，请稍后重试'));
+    if (!isSessionCurrent(session)) return;
+    reportDocFailure(kbId, kbErrorMessage(e, '重试失败，请稍后重试'));
   } finally {
-    busyDocIds.value = busyDocIds.value.filter((x) => x !== idKey);
+    if (session === sessionEpoch.value) busyDocIds.value = busyDocIds.value.filter((x) => x !== busyKey);
   }
 }
 
 async function onDelete(row: DocRow): Promise<void> {
   const idKey = String(row.id);
-  if (!canWrite.value || row.local || busyDocIds.value.includes(idKey)) return;
+  const kbId = currentKbId.value;
+  const busyKey = docBusyKey(kbId, idKey);
+  if (!canWrite.value || row.local || busyDocIds.value.includes(busyKey)) return;
+  const session = sessionEpoch.value;
   try {
     await ElMessageBox.confirm(
       `删除后「${row.fileName}」会从知识库移除，助手和专家将不能再检索到它。`,
@@ -1271,15 +1426,21 @@ async function onDelete(row: DocRow): Promise<void> {
   } catch {
     return;
   }
-  busyDocIds.value = [...busyDocIds.value, idKey];
+  if (!isSessionCurrent(session) || currentKbId.value !== kbId) return;
+  busyDocIds.value = [...busyDocIds.value, busyKey];
   try {
     await deleteKbDocument(row.id);
-    docs.value = docs.value.filter((d) => String(d.id) !== idKey);
-    ElMessage.success('已删除');
+    if (!isSessionCurrent(session)) return;
+    if (currentKbId.value === kbId) {
+      docRevision++;
+      docs.value = docs.value.filter((d) => String(d.id) !== idKey);
+      ElMessage.success('已删除');
+    }
   } catch (e) {
-    ElMessage.error(kbErrorMessage(e, '删除失败，请稍后重试'));
+    if (!isSessionCurrent(session)) return;
+    reportDocFailure(kbId, kbErrorMessage(e, '删除失败，请稍后重试'));
   } finally {
-    busyDocIds.value = busyDocIds.value.filter((x) => x !== idKey);
+    if (session === sessionEpoch.value) busyDocIds.value = busyDocIds.value.filter((x) => x !== busyKey);
   }
 }
 
@@ -1292,9 +1453,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  resetSessionAsyncState();
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload);
   stopPoll();
+});
+
+watch(canWrite, (writable) => {
+  if (!writable) resetSessionAsyncState();
 });
 
 watch(

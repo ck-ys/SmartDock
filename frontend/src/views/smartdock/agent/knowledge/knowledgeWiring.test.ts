@@ -167,7 +167,7 @@ describe('KnowledgePanel.vue：来源合规、状态齐全、轮询可清理', (
     expect(panel).toContain('resolveConnectionUiStatus(');
     expect(panel).toContain('connectionBannerView(');
     expect(panel).toContain('还没测试通过');
-    expect(read(path.join(HERE, 'knowledgeView.ts'))).toContain('保存前请重新测试');
+    expect(read(path.join(HERE, 'knowledgeView.ts'))).toContain('连接信息已改动，请重新测试。');
     expect(tpl).toContain('kp-statusbar');
   });
 
