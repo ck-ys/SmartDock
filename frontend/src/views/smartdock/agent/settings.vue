@@ -151,7 +151,7 @@
         <section v-if="section === 'general'" class="set-sheet general" aria-label="常规">
           <div class="gen-head">
             <h1>常规</h1>
-            <p>聊天手感设置——跟着你的账号走（换电脑登录还在，换账号互不串），改完立即生效，不用保存。</p>
+            <p>本机改完立即生效，不用保存。同步成功后，其他设备登录同一账号也能用。</p>
           </div>
 
           <div class="gen-scroll">
@@ -183,6 +183,10 @@
               <div class="gen-main">
                 <b>发送键</b>
                 <small>按哪个键把消息发出去；另一种组合始终是换行（Shift+Enter 永远换行）。</small>
+                <small v-if="keySync.pending && !keySync.busy" class="key-sync" role="status">
+                  发送键只在本机生效，尚未同步。
+                  <button type="button" @click="keySync.retry()">重试同步</button>
+                </small>
               </div>
               <div class="gen-seg" role="radiogroup" aria-label="发送键">
                 <button
@@ -761,7 +765,7 @@ import {
   setAssistantMemoryPref,
   updateAssistantConfig,
 } from '@/api/smartdock/assistant';
-import { getAgentPrefs } from '@/components/Assistant/prefsStore';
+import { clearPrefSync, getAgentPrefs, sendKeySync } from '@/components/Assistant/prefsStore';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { getAssistant } from '@/components/Assistant/useAssistant';
 import { resolveTenantAdminLinks } from './tenantAdminLinks';
@@ -846,6 +850,7 @@ const identity = computed(() => {
   return identityFromUser(userStore);
 });
 const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
+const keySync = computed(() => sendKeySync(prefs.value));
 /** 过程显示（原模型弹层 T-2 开关）：与工作台共用同一个 assistant 单例，沿用既有 assistant:thinkShow:<userId> 持久化。 */
 const assistant = getAssistant(identity.value);
 const showThink = computed({
@@ -1206,6 +1211,7 @@ async function onClearScopeCache() {
     return;
   }
   const res = clearScope(identity.value, target);
+  clearPrefSync(identity.value, target);
   // 技能编辑器暂存在内存里的没保存编辑也算这个格子的本机草稿，一并丢掉
   dropSkillDraft(capDraftKey.value);
   ElMessage.success(
@@ -1969,6 +1975,18 @@ onBeforeUnmount(() => {
     font-size: 11px;
     line-height: 1.6;
     color: var(--mut);
+  }
+}
+.gen-main .key-sync {
+  color: var(--text);
+  button {
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 4px 0;
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
   }
 }
 .gen-ctl {

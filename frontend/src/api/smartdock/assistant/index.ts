@@ -202,15 +202,19 @@ export function getAssistantUserPref() {
   });
 }
 
-/** 保存入参：回答偏好可省略——没改过时不传，后端按「沿用库中原值」处理；显式空串才清空。 */
-export type AssistantUserPrefSave = Omit<AssistantUserPref, 'saved' | 'answerPreference'> & {
-  answerPreference?: string;
-};
+/** 首次回填只创建缺失的记录。之后只改传入项，回答偏好显式传空串才清空。 */
+export type AssistantUserPrefSave =
+  | ({ writeMode: 'patch' } & Partial<Omit<AssistantUserPref, 'saved'>>)
+  | ({ writeMode?: 'initial'; answerPreference?: string } & Omit<AssistantUserPref, 'saved' | 'answerPreference'>);
 
 export function saveAssistantUserPref(data: AssistantUserPrefSave) {
   return request<void>({
-    url: '/assistant/user-pref',
+    // 旧服务忽略 writeMode 并按整份表单覆盖，局部写和首次回填必须使用独立地址。
+    url: data.writeMode ? '/assistant/user-pref/changes' : '/assistant/user-pref',
     method: 'put',
+    // 偏好按格串行，失败后允许立即重试同一个键。认证失效仍交给全局处理。
+    headers: { repeatSubmit: false },
+    custom: data.writeMode === 'patch' && data.sendKey ? { silentCodes: [500] } : undefined,
     data
   });
 }

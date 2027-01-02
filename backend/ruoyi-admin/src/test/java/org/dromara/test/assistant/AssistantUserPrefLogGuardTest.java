@@ -3,6 +3,7 @@ package org.dromara.test.assistant;
 import org.dromara.common.log.annotation.Log;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.smartdock.assistant.controller.AssistantUserPrefController;
 import com.smartdock.assistant.domain.bo.AssistantUserPrefBo;
 
@@ -18,6 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("local")
 class AssistantUserPrefLogGuardTest {
+
+    @Test
+    void changesUseADistinctUrlSoOldServersRejectThem() throws Exception {
+        Method save = AssistantUserPrefController.class.getMethod("save", AssistantUserPrefBo.class);
+        String[] paths = save.getAnnotation(PutMapping.class).value();
+        assertTrue(Arrays.asList(paths).contains("/changes"));
+        assertTrue(Arrays.asList(paths).contains(""));
+    }
 
     @Test
     void answerPreferenceIsExcludedFromOperLogParams() throws Exception {
