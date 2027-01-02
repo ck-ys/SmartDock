@@ -64,20 +64,49 @@ describe('回答用量格式化', () => {
 });
 
 describe('回答用量入口和明细文案', () => {
-  it('主行区分估算与模型回传用量', () => {
-    expect(usageChipLabel({ ...usage, costEstimated: true })).toBe('用量约 2.1 万');
-    expect(usageChipLabel(usage)).toBe('用量 2.1 万');
-    expect(usageChipLabel({ ...usage, tokens: 4820 })).toBe('用量 4,820');
+  it('主行区分估算与模型回传用量，拆出前缀、数值与单位', () => {
+    expect(usageChipLabel({ ...usage, costEstimated: true })).toEqual({ prefix: '约', value: '2.1', unit: '万 tokens' });
+    expect(usageChipLabel(usage)).toEqual({ prefix: '', value: '2.1', unit: '万 tokens' });
+    expect(usageChipLabel({ ...usage, tokens: 4820 })).toEqual({ prefix: '', value: '4,820', unit: 'tokens' });
+    expect(usageChipLabel({ ...usage, tokens: 4820, costEstimated: true })).toEqual({
+      prefix: '约',
+      value: '4,820',
+      unit: 'tokens'
+    });
+    expect(usageChipLabel({ ...usage, tokens: 99950 })).toEqual({ prefix: '', value: '10', unit: '万 tokens' });
   });
 
   it('主行优先显示套餐积分，其次显示钱包余额', () => {
-    expect(usageChipLabel({ ...usage, costCredits: 12, costWalletYuan: 0.125 })).toBe('本轮消耗 12 积分');
-    expect(usageChipLabel({ ...usage, costWalletYuan: 0.125 })).toBe('本轮扣余额 ¥0.1250');
+    expect(usageChipLabel({ ...usage, costCredits: 12, costWalletYuan: 0.125 })).toEqual({
+      prefix: '已扣',
+      value: '12',
+      unit: '积分'
+    });
+    expect(usageChipLabel({ ...usage, costWalletYuan: 0.125 })).toEqual({
+      prefix: '已扣',
+      value: '¥0.125',
+      unit: ''
+    });
+  });
+
+  it.each([
+    [0.32, '¥0.32'],
+    [0.0036, '¥0.0036'],
+    [0.125, '¥0.125'],
+    [10, '¥10.00'],
+    [0.1, '¥0.10'],
+    [12345.6789, '¥12,345.6789']
+  ])('钱包余额 %s 只去掉分位以后的尾零，与四位明细一致', (wallet, expected) => {
+    expect(usageChipLabel({ ...usage, costWalletYuan: wallet })).toEqual({
+      prefix: '已扣',
+      value: expected,
+      unit: ''
+    });
   });
 
   it('无扣费或用量时返回兜底文案', () => {
-    expect(usageChipLabel({ ...usage, tokens: 0 })).toBe('本轮明细');
-    expect(usageChipLabel({ ...usage, tokens: null })).toBe('本轮明细');
+    expect(usageChipLabel({ ...usage, tokens: 0, costEstimated: true })).toEqual({ prefix: '', value: '本轮明细', unit: '' });
+    expect(usageChipLabel({ ...usage, tokens: null })).toEqual({ prefix: '', value: '本轮明细', unit: '' });
   });
 
   it('弹层标题随实际扣费变化', () => {

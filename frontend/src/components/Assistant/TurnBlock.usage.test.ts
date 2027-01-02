@@ -38,9 +38,10 @@ let assistant: ReturnType<typeof useAssistant> | undefined;
 let app: App | undefined;
 let host: HTMLElement | undefined;
 
-async function mount(costMeta: Record<string, unknown>) {
+async function mount(costMeta: Record<string, unknown>, memory?: { injectedCount: number; injectedChars: number }) {
   startTurn.mockImplementation((_input: AguiRunInput, handlers: AguiHandlers) => {
     handlers.onTextDelta?.('a1', '助手回答正文');
+    if (memory) handlers.onCustom?.('memory_turn', memory);
     handlers.onCustom?.('cost_meta', costMeta);
     handlers.onFinished?.();
     return { stop: vi.fn(), done: Promise.resolve('finished') };
@@ -69,6 +70,25 @@ async function openUsage(root: HTMLElement) {
   return { button: button!, popup: popup!, text: popup!.textContent ?? '' };
 }
 
+/** 主行把前缀、数值、单位拆成独立可读片段，断言各片段与无障碍标签 */
+function expectUsageParts(button: HTMLElement, prefix: string, value: string, unit: string) {
+  const prefixEl = button.querySelector('.cost-prefix');
+  const valueEl = button.querySelector('.cost-value');
+  const unitEl = button.querySelector('.cost-unit');
+  if (prefix) {
+    expect(prefixEl?.textContent).toBe(prefix);
+  } else {
+    expect(prefixEl).toBeNull();
+  }
+  expect(valueEl?.textContent).toBe(value);
+  if (unit) {
+    expect(unitEl?.textContent).toBe(unit);
+  } else {
+    expect(unitEl).toBeNull();
+  }
+  expect(button.getAttribute('aria-label')).toBe(`${[prefix, value, unit].filter(Boolean).join(' ')}，查看本轮明细`);
+}
+
 afterEach(() => {
   app?.unmount();
   assistant?.dispose();
@@ -83,7 +103,7 @@ describe('TurnBlock 回答用量', () => {
   it('标出估算用量，点开显示完整数字、输入输出和估算口径', async () => {
     const root = await mount({ tokens: 20706, estimated: true, inputTokens: 20450, outputTokens: 256, yuan: 0, credits: 0, source: 'NONE' });
     const { button, popup, text } = await openUsage(root);
-    expect(button.textContent).toContain('用量约 2.1 万');
+    expectUsageParts(button, '约', '2.1', '万 tokens');
     expect(button.title).toBe('本回合估算用量（模型未回传用量）；点击看明细');
     expect(popup.getAttribute('aria-label')).toBe('本轮模型用量');
     expect(text).toContain('本轮模型用量');
@@ -99,7 +119,7 @@ describe('TurnBlock 回答用量', () => {
   it('显示模型回传的用量与汇总口径', async () => {
     const root = await mount({ tokens: 4820, estimated: false, inputTokens: 4800, outputTokens: 20 });
     const { button, popup, text } = await openUsage(root);
-    expect(button.textContent).toContain('用量 4,820');
+    expectUsageParts(button, '', '4,820', 'tokens');
     expect(popup.querySelector('.cr span:first-child')?.textContent).toBe('扣费来源');
     expect(text).toContain('用量4,820 tokens（含上下文）');
     expect(text).toContain('用量为本回合各次模型调用合计（输入含上下文与知识库资料）。');
@@ -109,9 +129,12 @@ describe('TurnBlock 回答用量', () => {
   it('扣费时优先显示积分，并保留余额、折算金额及账本说明', async () => {
     const root = await mount({ tokens: 4820, credits: 12, walletYuan: 0.25, yuan: 0.37, source: 'PREPAID+WALLET' });
     const { button, popup, text } = await openUsage(root);
-    expect(button.textContent).toContain('本轮消耗 12 积分');
+    expectUsageParts(button, '已扣', '12', '积分');
+    expect(button.title).toBe('本轮扣费明细（账本流水为准）');
     expect(popup.getAttribute('aria-label')).toBe('本轮扣费明细');
     expect(text).toContain('本轮扣费明细');
+    expect(text).toContain('扣费来源套餐积分 + 钱包余额（已开启「自动扣余额」）');
+    expect(text).toContain('套餐积分12 积分');
     expect(text).toContain('钱包余额¥0.2500');
     expect(text).toContain('折算金额¥0.3700');
     expect(text).toContain('套餐积分 1 积分 = 1 分钱');
@@ -120,7 +143,7 @@ describe('TurnBlock 回答用量', () => {
   it('兼容旧后端缺少新字段的用量帧', async () => {
     const root = await mount({ tokens: 4820 });
     const { button, text } = await openUsage(root);
-    expect(button.textContent).toContain('用量 4,820');
+    expectUsageParts(button, '', '4,820', 'tokens');
     expect(text).toContain('4,820 tokens（含上下文）');
     expect(text).not.toContain('估算用量');
     expect(text).not.toContain('输入 / 输出');
@@ -129,7 +152,7 @@ describe('TurnBlock 回答用量', () => {
   it('估算标记必须为 true；有效拆分数字字符串归一后仍展示', async () => {
     const root = await mount({ tokens: 3000, estimated: 'true', inputTokens: '2800', outputTokens: 200 });
     const { button, text } = await openUsage(root);
-    expect(button.textContent).toContain('用量 3,000');
+    expectUsageParts(button, '', '3,000', 'tokens');
     expect(text).toContain('输入 / 输出2,800 / 200');
   });
 
@@ -138,6 +161,8 @@ describe('TurnBlock 回答用量', () => {
     expect(root.querySelector('.foot')).not.toBeNull();
     expect(root.querySelector('.cost-host')).toBeNull();
     expect(root.querySelector('.fua-cost')).toBeNull();
+    expect(root.querySelector('.foot.has-cost')).toBeNull();
+    expect(root.querySelector('.fua-time')).not.toBeNull();
     expect(root.querySelector('.foot')?.textContent).not.toContain('用量');
   });
 
@@ -152,7 +177,7 @@ describe('TurnBlock 回答用量', () => {
       source: 'NONE'
     });
     const { button, text } = await openUsage(root);
-    expect(button.textContent).toContain('用量约 2.1 万');
+    expectUsageParts(button, '约', '2.1', '万 tokens');
     expect(text).toContain('20,706 tokens（含上下文）');
     expect(text).toContain('输入 / 输出20,450 / 256');
     expect(text).not.toContain('用量约 0');
@@ -179,6 +204,55 @@ describe('TurnBlock 回答用量', () => {
     expect(text).not.toContain('折算金额');
   });
 
+  it('纯钱包消耗显示已扣金额，明细保留来源与四位小数', async () => {
+    const root = await mount({ tokens: 8420, credits: 0, walletYuan: 0.32, yuan: 0.32, source: 'WALLET' });
+    const { button, popup, text } = await openUsage(root);
+    expectUsageParts(button, '已扣', '¥0.32', '');
+    expect(button.title).toBe('本轮扣费明细（账本流水为准）');
+    expect(popup.getAttribute('aria-label')).toBe('本轮扣费明细');
+    expect(text).toContain('扣费来源钱包余额');
+    expect(text).toContain('钱包余额¥0.3200');
+    expect(text).toContain('折算金额¥0.3200');
+    expect(text).toContain('8,420 tokens（含上下文）');
+  });
+
+  it.each([
+    [10, '¥10.00', '¥10.0000'],
+    [0.1, '¥0.10', '¥0.1000'],
+    [0.0036, '¥0.0036', '¥0.0036'],
+    [12345.6789, '¥12,345.6789', '¥12345.6789']
+  ])('钱包余额 %s 主行省略末尾零（%s），明细保留四位（%s）', async (walletYuan, mainValue, detailValue) => {
+    const root = await mount({ tokens: 8420, credits: 0, walletYuan, yuan: walletYuan, source: 'WALLET' });
+    const { button, text } = await openUsage(root);
+    expectUsageParts(button, '已扣', mainValue, '');
+    expect(text).toContain(`钱包余额${detailValue}`);
+    expect(text).toContain(`折算金额${detailValue}`);
+  });
+
+  it('展开收起只用一个工作台向下小箭头，展开时向上，保留键盘与鼠标状态', async () => {
+    const root = await mount({ tokens: 4820, estimated: false });
+    const button = root.querySelector<HTMLButtonElement>('.fua-cost');
+    expect(button).not.toBeNull();
+    const arrow = button!.querySelector('.cost-arrow');
+    expect(arrow).not.toBeNull();
+    expect(arrow!.innerHTML).toContain('m6 9 6 6 6-6');
+    expect(button!.querySelectorAll('.iswap')).toHaveLength(1);
+    expect(button!.innerHTML).not.toContain('15.914 4');
+    expect(button!.textContent).not.toContain('⌄');
+    expect(button!.textContent).not.toContain('⚡');
+    expect(button!.getAttribute('aria-expanded')).toBe('false');
+
+    button!.click();
+    await nextTick();
+    expect(button!.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('.costpop')).not.toBeNull();
+
+    button!.click();
+    await nextTick();
+    expect(button!.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('.costpop')).toBeNull();
+  });
+
   it('手机档弹层挂到整条尾行右边缘，桌面窄抽屉与手机档都不向左出屏', () => {
     const costHostCss = turnBlockSource.match(/\.cost-host\s*\{([^}]*)\}/)?.[1] ?? '';
     const costPopCss = turnBlockSource.match(/\.costpop\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -188,5 +262,19 @@ describe('TurnBlock 回答用量', () => {
     expect(costPopCss).toContain('bottom: calc(100% + 6px);');
     expect(costPopCss).toContain('max-width: 100%;');
     expect(turnBlockSource).not.toMatch(/@media \(max-width: 640px\)\s*\{\s*\.cost-host/);
+  });
+
+  it('尾行保留点击高度、键盘焦点和展开反馈', () => {
+    expect(turnBlockSource).toMatch(/\.fua-cost\s*\{[^}]*min-height: 32px;/);
+    expect(turnBlockSource).toMatch(/\.fua-cost:focus-visible\s*\{[^}]*outline: 2px solid/);
+    expect(turnBlockSource).toMatch(/\.fua-cost\[aria-expanded='true'\] \.cost-arrow\s*\{[^}]*rotate\(180deg\)/);
+  });
+
+  it('消耗、命中的记忆和时间在同一组，展开明细也不挤掉记忆提示', async () => {
+    const root = await mount({ tokens: 4820 }, { injectedCount: 3, injectedChars: 120 });
+    const meta = root.querySelector('.foot.has-cost .foot-meta');
+    expect(meta?.querySelector('.cost-host + .fua-mem + .fua-time')).toBeTruthy();
+    await openUsage(root);
+    expect(meta?.querySelector('.fua-mem')?.textContent).toContain('参考 3 条记忆 · 约 120 字');
   });
 });

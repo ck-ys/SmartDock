@@ -3,6 +3,7 @@ import type { AssistantTurn } from './useAssistant';
 type UsageCharge = Pick<AssistantTurn, 'costCredits' | 'costWalletYuan'>;
 type TurnUsage = UsageCharge & Pick<AssistantTurn, 'tokens' | 'costEstimated'>;
 type UsageBreakdown = Pick<AssistantTurn, 'tokens' | 'costInputTokens' | 'costOutputTokens'>;
+type UsageChipLabel = { prefix: string; value: string; unit: string };
 
 const NUMERIC_TEXT = /^-?(?:\d+\.?\d*|\.\d+)$/;
 
@@ -48,19 +49,25 @@ export function hasUsageCharge(turn: UsageCharge): boolean {
   return turn.costCredits > 0 || (turn.costWalletYuan ?? 0) > 0;
 }
 
-export function usageChipLabel(turn: TurnUsage): string {
+function formatWalletAmount(wallet: number): string {
+  // 和明细按同一方式取四位，主行只省略分位以后的尾零。
+  return Number(wallet.toFixed(4)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
+export function usageChipLabel(turn: TurnUsage): UsageChipLabel {
   if (turn.costCredits > 0) {
-    return `本轮消耗 ${turn.costCredits} 积分`;
+    return { prefix: '已扣', value: `${turn.costCredits}`, unit: '积分' };
   }
   const wallet = turn.costWalletYuan ?? 0;
   if (wallet > 0) {
-    return `本轮扣余额 ¥${wallet.toFixed(4)}`;
+    return { prefix: '已扣', value: `¥${formatWalletAmount(wallet)}`, unit: '' };
   }
   const tokens = turn.tokens ?? 0;
   if (tokens > 0) {
-    return `用量${turn.costEstimated ? '约 ' : ' '}${formatUsageCount(tokens)}`;
+    const [value, scale] = formatUsageCount(tokens).split(' ');
+    return { prefix: turn.costEstimated ? '约' : '', value, unit: scale ? `${scale} tokens` : 'tokens' };
   }
-  return '本轮明细';
+  return { prefix: '', value: '本轮明细', unit: '' };
 }
 
 export function usagePopupTitle(turn: UsageCharge): string {

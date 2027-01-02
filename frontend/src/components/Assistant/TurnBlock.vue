@@ -940,7 +940,7 @@ ${it.url}`"
 
     <!-- 尾行（原型 fua）：hover 显现操作行——复制/再问一次/分支/赞/踩(问卷)/收藏 + AI 角标 + 用量 -->
     <!-- E4 纪律：成本只用后端元值（title 悬停），前端禁自算价格 -->
-    <div v-if="hasFoot" class="foot">
+    <div v-if="hasFoot" class="foot" :class="{ 'has-cost': hasCostMeta }">
       <button class="fua-b" :title="copied ? '已复制' : '复制这轮回答的全文'" :aria-label="copied ? '已复制' : '复制'" @click="onCopy">
         <IconSpan :name="copied ? 'check' : 'clipboard'" />
       </button>
@@ -1006,45 +1006,55 @@ ${it.url}`"
       >
         <IconSpan name="star" />
       </button>
-      <!-- 本轮用量和扣费明细 -->
-      <div v-if="hasCostMeta" class="cost-host">
-        <button
-          type="button"
-          class="fua-t fua-cost"
-          :aria-expanded="costOpen"
-          :title="usageButtonTitle(turn)"
-          @click="costOpen = !costOpen"
-        >
-          <IconSpan name="zap" /> {{ usageChipLabel(turn) }}<span class="cc-caret" :class="{ up: costOpen }">⌄</span>
-        </button>
-        <div v-if="costOpen" class="costpop" role="dialog" :aria-label="costPopupTitle">
-          <b>{{ costPopupTitle }}</b>
-          <div class="cr">
-            <span>扣费来源</span><span>{{ costSourceLabel }}</span>
+      <!-- 本轮用量、记忆和时间 -->
+      <div class="foot-meta" :class="{ 'has-mem': !!turn.memInjected }">
+        <div v-if="hasCostMeta" class="cost-host">
+          <button
+            type="button"
+            class="fua-t fua-cost"
+            :aria-expanded="costOpen"
+            :aria-label="costAriaLabel"
+            :title="usageButtonTitle(turn)"
+            @click="costOpen = !costOpen"
+          >
+            <span class="cost-box">
+              <span class="cost-words">
+                <span v-if="costChip.prefix" class="cost-prefix">{{ costChip.prefix }}</span>
+                <span class="cost-value">{{ costChip.value }}</span>
+                <span v-if="costChip.unit" class="cost-unit">{{ costChip.unit }}</span>
+              </span>
+              <IconSpan name="chevron-down" :size="12" class="cost-arrow" />
+            </span>
+          </button>
+          <div v-if="costOpen" class="costpop" role="dialog" :aria-label="costPopupTitle">
+            <b>{{ costPopupTitle }}</b>
+            <div class="cr">
+              <span>扣费来源</span><span>{{ costSourceLabel }}</span>
+            </div>
+            <div v-if="turn.costCredits > 0" class="cr">
+              <span>套餐积分</span><span>{{ turn.costCredits }} 积分</span>
+            </div>
+            <div v-if="turn.costWalletYuan != null && turn.costWalletYuan > 0" class="cr">
+              <span>钱包余额</span><span>¥{{ turn.costWalletYuan.toFixed(4) }}</span>
+            </div>
+            <div v-if="turn.tokens != null && turn.tokens > 0" class="cr">
+              <span>{{ turn.costEstimated ? '估算用量' : '用量' }}</span><span>{{ formatExactTokens(turn.tokens) }} tokens（含上下文）</span>
+            </div>
+            <div v-if="hasUsageBreakdown(turn)" class="cr">
+              <span>输入 / 输出</span><span>{{ formatExactTokens(turn.costInputTokens) }} / {{ formatExactTokens(turn.costOutputTokens) }}</span>
+            </div>
+            <div v-if="turn.costYuan != null && (hasCharge || turn.costYuan > 0)" class="cr">
+              <span>折算金额</span><span>¥{{ turn.costYuan.toFixed(4) }}</span>
+            </div>
+            <p v-if="hasCharge" class="cn">套餐积分 1 积分 = 1 分钱；折算金额按模型原价显示，未乘积分倍率；扣费以账本流水为准。</p>
+            <p class="cn">{{ usageNote(turn) }}</p>
           </div>
-          <div v-if="turn.costCredits > 0" class="cr">
-            <span>套餐积分</span><span>{{ turn.costCredits }} 积分</span>
-          </div>
-          <div v-if="turn.costWalletYuan != null && turn.costWalletYuan > 0" class="cr">
-            <span>钱包余额</span><span>¥{{ turn.costWalletYuan.toFixed(4) }}</span>
-          </div>
-          <div v-if="turn.tokens != null && turn.tokens > 0" class="cr">
-            <span>{{ turn.costEstimated ? '估算用量' : '用量' }}</span><span>{{ formatExactTokens(turn.tokens) }} tokens（含上下文）</span>
-          </div>
-          <div v-if="hasUsageBreakdown(turn)" class="cr">
-            <span>输入 / 输出</span><span>{{ formatExactTokens(turn.costInputTokens) }} / {{ formatExactTokens(turn.costOutputTokens) }}</span>
-          </div>
-          <div v-if="turn.costYuan != null && (hasCharge || turn.costYuan > 0)" class="cr">
-            <span>折算金额</span><span>¥{{ turn.costYuan.toFixed(4) }}</span>
-          </div>
-          <p v-if="hasCharge" class="cn">套餐积分 1 积分 = 1 分钱；折算金额按模型原价显示，未乘积分倍率；扣费以账本流水为准。</p>
-          <p class="cn">{{ usageNote(turn) }}</p>
         </div>
+        <span v-if="turn.memInjected" class="fua-mem" :title="`已参考你的 ${turn.memInjected.count} 条记忆，约 ${turn.memInjected.chars} 字（没命中时不显示）`"
+          ><IconSpan name="brain" /> 参考 {{ turn.memInjected.count }} 条记忆 · 约 {{ turn.memInjected.chars }} 字</span
+        >
+        <span v-if="turn.startedAt" class="fua-time" :title="new Date(turn.startedAt).toLocaleString()">{{ fmtTurnTime(turn.startedAt) }}</span>
       </div>
-      <span v-if="turn.memInjected" class="fua-mem" :title="`已参考你的 ${turn.memInjected.count} 条记忆，约 ${turn.memInjected.chars} 字（没命中时不显示）`"
-        ><IconSpan name="brain" /> 参考 {{ turn.memInjected.count }} 条记忆 · 约 {{ turn.memInjected.chars }} 字</span
-      >
-      <span v-if="turn.startedAt" class="fua-time" :title="new Date(turn.startedAt).toLocaleString()">{{ fmtTurnTime(turn.startedAt) }}</span>
     </div>
 
     <!-- Q11-3 表格放大：只读预览，Esc / 点遮罩关闭；内容与正文同一张表 -->
@@ -1447,6 +1457,12 @@ watch([() => props.threadId, () => props.turn.id], restoreVote, { immediate: tru
 const costOpen = ref(false);
 const hasCharge = computed(() => hasUsageCharge(props.turn));
 const hasCostMeta = computed(() => (props.turn.tokens ?? 0) > 0 || hasCharge.value);
+const costChip = computed(() => usageChipLabel(props.turn));
+const costAriaLabel = computed(() => {
+  const { prefix, value, unit } = costChip.value;
+  const label = [prefix, value, unit].filter(Boolean).join(' ');
+  return `${label}，查看本轮明细`;
+});
 const costPopupTitle = computed(() => usagePopupTitle(props.turn));
 const costSourceLabel = computed(() => {
   switch (props.turn.costSource) {
@@ -5727,10 +5743,35 @@ html[data-palette='zcode'] .dcs-turn {
   white-space: nowrap;
 }
 
-/* 计费批 Q5：扣费来源（默认收起，点开看明细） */
+/* 仅在有用量时将消耗、记忆和时间靠右成组。明细弹层仍用整条 .foot 定位。 */
+.foot-meta {
+  display: contents;
+}
+.foot.has-cost {
+  row-gap: 2px;
+
+  .foot-meta {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    max-width: 100%;
+  }
+  .fua-mem,
+  .fua-time {
+    margin-left: 0;
+    flex: none;
+  }
+  .fua-mem {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
 .cost-host {
-  margin-left: auto;
   display: flex;
+  flex: none;
 }
 .fua-cost {
   border: none;
@@ -5739,24 +5780,50 @@ html[data-palette='zcode'] .dcs-turn {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  min-height: 32px;
   margin-left: 0;
   font: inherit;
   font-size: 12px;
-  color: var(--dcs-text-placeholder);
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
-
-  &:hover {
-    color: var(--el-color-primary);
+  border-radius: var(--dcs-radius-md);
+}
+.fua-cost:focus-visible {
+  outline: 2px solid var(--dcs-text-regular);
+  outline-offset: 1px;
+}
+.cost-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: var(--dcs-radius-md);
+  color: var(--dcs-text-placeholder);
+}
+.cost-words {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.cost-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dcs-text-regular);
+}
+.cost-arrow {
+  transition: transform 0.15s;
+}
+.fua-cost:is(:hover, :focus-visible, [aria-expanded='true']) {
+  .cost-box {
+    background: var(--el-fill-color);
   }
-  .cc-caret {
-    font-size: 12px;
-    transition: transform 0.15s;
-
-    &.up {
-      transform: rotate(180deg);
-    }
+  .cost-value {
+    color: var(--dcs-text-primary);
   }
+}
+.fua-cost[aria-expanded='true'] .cost-arrow {
+  transform: rotate(180deg);
 }
 .costpop {
   position: absolute;
@@ -5795,7 +5862,34 @@ html[data-palette='zcode'] .dcs-turn {
     color: var(--dcs-text-placeholder);
   }
 }
-/* 手机档与窄抽屉统一由 .costpop 挂整条尾行右边缘，不再按视口单独覆盖 */
+/* 窄屏只收紧留白，保留操作按钮的点击范围。 */
+@media (max-width: 640px) {
+  .foot.has-cost {
+    column-gap: 0;
+    padding-inline: 0;
+
+    .foot-meta {
+      column-gap: 6px;
+    }
+    .foot-meta.has-mem {
+      width: 100%;
+    }
+    .fua-mem {
+      margin-left: auto;
+    }
+  }
+  .cost-box {
+    padding: 0;
+    gap: 2px;
+  }
+  .cost-words {
+    gap: 2px;
+    font-family: Arial, 'Microsoft YaHei', sans-serif;
+  }
+  .cost-value {
+    font-size: 12px;
+  }
+}
 
 /* 👎 问卷（原型 fbpop：236px，锚在踩钮上方） */
 .fb-host {
