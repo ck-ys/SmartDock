@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch } from './homeCards';
+import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch, sortAvailableFirst } from './homeCards';
 import { homeCardView } from '@/views/smartdock/agent/homeCardCopy';
 
 describe('homeCards 换一批轮换（Q1-3）', () => {
@@ -31,6 +31,42 @@ describe('homeCards 换一批轮换（Q1-3）', () => {
   it('池子不足一批时按实际张数给出，不重复补位', () => {
     expect(cardBatch(rows.slice(0, 3), 0)).toHaveLength(3);
     expect(cardBatch([], 0)).toEqual([]);
+  });
+});
+
+describe('Q5-1 推荐区同组可用技能靠前（sortAvailableFirst）', () => {
+  const row = (id: string, available?: boolean) => ({ id, ...(available === undefined ? {} : { available }) });
+
+  it('同一组里可用的排前、暂不可用的移到末尾，各自保持原顺序，不丢卡不重卡', () => {
+    const mixed = [row('u1', false), row('a1', true), row('u2', false), row('a2', true), row('a3', true)];
+    const sorted = sortAvailableFirst(mixed);
+    expect(sorted.map((r) => r.id)).toEqual(['a1', 'a2', 'a3', 'u1', 'u2']);
+    expect(sorted).toHaveLength(mixed.length);
+    expect(new Set(sorted.map((r) => r.id)).size).toBe(mixed.length);
+  });
+
+  it('全可用 / 全不可用 / 空组都原样返回，不改变数量与相对顺序', () => {
+    const allOk = [row('a1', true), row('a2', true), row('a3', true)];
+    expect(sortAvailableFirst(allOk).map((r) => r.id)).toEqual(['a1', 'a2', 'a3']);
+    const allBad = [row('u1', false), row('u2', false)];
+    expect(sortAvailableFirst(allBad).map((r) => r.id)).toEqual(['u1', 'u2']);
+    expect(sortAvailableFirst([])).toEqual([]);
+  });
+
+  it('缺 available 字段按可用处理，不把旧数据排到后面', () => {
+    const legacy = [row('legacy'), row('bad', false), row('ok', true)];
+    expect(sortAvailableFirst(legacy).map((r) => r.id)).toEqual(['legacy', 'ok', 'bad']);
+  });
+
+  it('换一批跨到末尾再绕回开头时，每一组（每批 4 张）仍可用在前', () => {
+    const pool = [row('a1', true), row('a2', true), row('u1', false), row('a3', true), row('u2', false), row('u3', false)];
+    const batch0 = sortAvailableFirst(cardBatch(pool, 0));
+    expect(batch0.map((r) => r.id)).toEqual(['a1', 'a2', 'a3', 'u1']);
+    // 原始第二批从末尾绕回开头（暂不可用在前），重排后组内仍可用在前
+    expect(cardBatch(pool, 4).map((r) => r.id)).toEqual(['u2', 'u3', 'a1', 'a2']);
+    const batch4 = sortAvailableFirst(cardBatch(pool, 4));
+    expect(batch4.map((r) => r.id)).toEqual(['a1', 'a2', 'u2', 'u3']);
+    expect(batch4.slice(0, 2).every((r) => r.available === true)).toBe(true);
   });
 });
 

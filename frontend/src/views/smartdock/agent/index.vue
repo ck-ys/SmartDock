@@ -56,7 +56,11 @@
                   class="ag-card"
                   :class="{ 'is-unavailable': !s.available }"
                   :aria-disabled="!s.available"
-                  :aria-label="s.available ? `用「${homeCardView(s).title}」开个头：${homeCardView(s).desc}` : `「${homeCardView(s).title}」暂不可用：${s.disabledReason}，点击查看详情`"
+                  :aria-label="
+                    s.available
+                      ? `用「${homeCardView(s).title}」开个头：${homeCardView(s).desc}`
+                      : `「${homeCardView(s).title}」暂不可用：${s.disabledReason}，点击查看原因`
+                  "
                   :title="s.available ? `${homeCardView(s).title}：${homeCardView(s).desc}` : `${homeCardView(s).title}：${s.disabledReason}`"
                   @click="pick(s)"
                   @mouseenter="onCardEnter(s)"
@@ -70,7 +74,8 @@
                     <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
                     <span v-else class="ag-card-desc">{{ homeCardView(s).desc }}</span>
                   </span>
-                  <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
+                  <span v-if="!s.available" class="ag-card-more">查看原因</span>
+                  <IconSpan v-else class="ag-card-go" name="arrow-right" :size="13" />
                 </button>
               </div>
             </template>
@@ -141,7 +146,7 @@ import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/wor
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
 import { homeCardView } from './homeCardCopy';
-import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch } from '@/components/Assistant/homeCards';
+import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch, sortAvailableFirst } from '@/components/Assistant/homeCards';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
@@ -163,7 +168,7 @@ const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skill
 const loading = skillLoading;
 const failed = skillFailedState;
 followModuleChanges();
-/** 首页卡片池（Q1-3 换一批）：最近用过的排前 + 整份技能目录补足；换一批顺延下一组 */
+/** 保留最近使用和技能目录的轮换顺序，只在当前四张卡内让可用技能靠前。 */
 const cardOffset = ref(0);
 const cardPool = computed<SkillCandoRow[]>(() =>
   buildCardPool(
@@ -171,7 +176,7 @@ const cardPool = computed<SkillCandoRow[]>(() =>
     catalog.value.map((s) => ({ ...s, source: 'catalog' as const, count: 0 }))
   )
 );
-const visibleCards = computed(() => cardBatch(cardPool.value, cardOffset.value));
+const visibleCards = computed(() => sortAvailableFirst(cardBatch(cardPool.value, cardOffset.value)));
 const canShuffleCards = computed(() => hasNextCardBatch(cardPool.value.length));
 watch([catalog, cando], () => {
   cardOffset.value = 0;
@@ -657,6 +662,18 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   bottom: 9px;
   color: var(--faint);
   transition: transform 0.16s, color 0.16s;
+}
+.ag-card-more {
+  align-self: flex-end;
+  margin-top: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--bd);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--panel);
+  color: var(--mut);
+  font-size: var(--dcs-font-xs);
+  line-height: 17px;
+  white-space: nowrap;
 }
 .ag-card:hover .ag-card-go {
   color: var(--text);

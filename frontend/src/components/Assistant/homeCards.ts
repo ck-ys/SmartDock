@@ -42,3 +42,17 @@ export function nextCardOffset(poolSize: number, offset: number, size = 4): numb
 export function hasNextCardBatch(poolSize: number, size = 4): boolean {
   return poolSize > size;
 }
+
+/**
+ * Q5-1 推荐区同组可用靠前：稳定分区，可用（含缺 available 的旧数据）保持原顺序在前，
+ * 暂不可用按原顺序移到末尾；不丢卡、不重卡，不影响技能库原排序。
+ */
+export function sortAvailableFirst<T extends { available?: boolean }>(rows: readonly T[]): T[] {
+  const head: T[] = [];
+  const tail: T[] = [];
+  for (const row of rows) {
+    if (row.available === false) tail.push(row);
+    else head.push(row);
+  }
+  return [...head, ...tail];
+}

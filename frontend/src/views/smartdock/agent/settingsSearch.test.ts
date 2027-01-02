@@ -167,6 +167,35 @@ describe('设置页搜索索引', () => {
     expect(source).toContain("classList.add('set-found')");
   });
 
+  it('Q6-1 清空本机缓存进入搜索：缓存 / 清空 / 清空本机缓存都只命中同一行，分节为账号与安全', () => {
+    for (const q of ['缓存', '清空', '清空本机缓存', '本机缓存', '清空 缓存', 'CACHE']) {
+      const hits = filterSettingsSearch(q);
+      expect(hits.map((e) => e.id)).toEqual(['clear-local-cache']);
+      expect(hits[0].section).toBe('security');
+      expect(hits[0].title).toBe('清空本机缓存');
+      expect(hits[0].desc).toBe('定位到本机缓存设置，清空前仍需确认。');
+      expect(SETTINGS_SECTION_LABEL[hits[0].section]).toBe('账号与安全');
+    }
+    expect(filterSettingsSearch('缓存', SETTINGS_SEARCH_INDEX, { canManageModels: false }).map((e) => e.id)).toEqual([
+      'clear-local-cache'
+    ]);
+  });
+
+  it('Q6-1 搜索只定位清空本机缓存行：选中不调用清空或确认，仍由行内按钮二次确认', () => {
+    const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
+    const choose = source.slice(source.indexOf('function chooseSearch('), source.indexOf('function onSearchHotkey('));
+    expect(choose).toContain('goSection(r.section)');
+    expect(choose).toContain('highlightRow(r.id)');
+    expect(choose).not.toContain('onClearScopeCache');
+    expect(choose).not.toContain('clearScope');
+    expect(choose).not.toContain('ElMessageBox');
+    const row = source.slice(
+      source.indexOf('data-set-row="clear-local-cache"'),
+      source.indexOf('data-set-row="data-retention"')
+    );
+    expect(row).toContain('@click="onClearScopeCache"');
+  });
+
   it('「过程显示」开关已从模型弹层移到设置页（与工作台共用 showThink 单例）', () => {
     const settings = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
     expect(settings).toContain('data-set-row="show-thinking"');

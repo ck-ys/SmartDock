@@ -172,6 +172,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'retention 保留 过期 清理 导出 删除 我的数据 安全 隐私'
   },
   {
+    id: 'clear-local-cache',
+    section: 'security',
+    title: '清空本机缓存',
+    desc: '定位到本机缓存设置，清空前仍需确认。',
+    keywords: 'cache 缓存 清空 本机 浏览器 本地 偏好 草稿 收藏 上次现场'
+  },
+  {
     id: 'my-shares',
     section: 'data',
     title: '分享',

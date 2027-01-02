@@ -80,9 +80,9 @@ describe('Q1 首页卡片统一：5 套主题走 homeCardView，副标题改实�
     expect(cardsTpl).toContain('@click="nextCardBatch"');
     expect(cardsTpl).toContain('换一批');
     expect(cardsTpl).toContain('v-for="s in visibleCards"');
-    expect(script).toContain("import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch } from '@/components/Assistant/homeCards';");
+    expect(script).toContain("import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch, sortAvailableFirst } from '@/components/Assistant/homeCards';");
     expect(script).toContain('buildCardPool(');
-    expect(script).toContain('cardBatch(');
+    expect(script).toContain('sortAvailableFirst(cardBatch(cardPool.value, cardOffset.value))');
     expect(script).toContain('nextCardOffset(');
     expect(vue).not.toMatch(/早上好|下午好|晚上好|分时问候|插件推荐/);
   });
